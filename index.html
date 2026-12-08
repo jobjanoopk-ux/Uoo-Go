@@ -4665,7 +4665,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
     <div class="modal-head"><h2>Add Story</h2><button class="close-btn" onclick="closeStoryModal()">×</button></div>
     <textarea id="storyText" placeholder="Write your story..."></textarea>
     <input type="file" id="storyImage" accept="image/*,video/*">
-    <div class="media-note">Videos up to <strong>20 seconds</strong> are allowed. Stories show only for mutual followers.</div>
+    <div class="media-note">Videos up to <strong>20 seconds</strong> are allowed. Stories are visible to people who follow you.</div>
     <div class="story-upload-progress" id="storyUploadProgress">
       <div class="story-upload-label" id="storyUploadLabel">Uploading… 0%</div>
       <div class="story-upload-track"><div id="storyUploadBar"></div></div>
@@ -4995,10 +4995,13 @@ window.addEventListener("DOMContentLoaded", () => {
 function uploadToCloudinaryWithProgress(file, onProgress){
   return new Promise((resolve, reject) => {
     try{
-      if(!file) return reject(new Error("No file selected"));
+      if(!file) return reject(new Error("No file selected. Select a photo or video first."));
       const mime = String(file.type || "").toLowerCase();
       const isVideo = mime.startsWith("video/");
       const isAudio = mime.startsWith("audio/");
+      if(!mime || (!mime.startsWith("image/") && !isVideo && !isAudio)){
+        return reject(new Error("Unsupported file type. Please select an image, video, or audio file."));
+      }
       const fd = new FormData();
       fd.append("file", file);
       fd.append("upload_preset", CLOUDINARY_UPLOAD_PRESET);
@@ -5016,21 +5019,25 @@ function uploadToCloudinaryWithProgress(file, onProgress){
         }
       };
       xhr.onload = () => {
+        let data = {};
+        try{ data = JSON.parse(xhr.responseText || "{}"); }catch(parseErr){}
         if(xhr.status < 200 || xhr.status >= 300){
-          reject(new Error("Upload failed: " + xhr.status));
+          const cloudinaryMessage = data?.error?.message || data?.message || "Unknown Cloudinary error";
+          const hint = xhr.status === 401 || xhr.status === 400
+            ? " Check that the Cloudinary upload preset exists and is set to Unsigned."
+            : " Check your internet connection and Cloudinary settings.";
+          reject(new Error(`Cloudinary upload failed (${xhr.status}): ${cloudinaryMessage}.${hint}`));
           return;
         }
-        try{
-          const data = JSON.parse(xhr.responseText);
-          let finalUrl = data.secure_url || data.url || "";
-          if(!finalUrl) throw new Error("Cloudinary returned no URL");
-          if(isVideo) finalUrl = finalUrl.replace("/upload/", "/upload/f_mp4,q_auto/");
-          else if(!isAudio) finalUrl = finalUrl.replace("/upload/", "/upload/f_auto,q_auto/");
-          resolve(finalUrl);
-        }catch(e){ reject(e); }
+        const finalUrl = data.secure_url || data.url || "";
+        if(!finalUrl){
+          reject(new Error("Cloudinary accepted the request but returned no media URL. Check the upload response and preset."));
+          return;
+        }
+        resolve(finalUrl);
       };
-      xhr.onerror = () => reject(new Error("Network error while uploading"));
-      xhr.ontimeout = () => reject(new Error("Upload timed out"));
+      xhr.onerror = () => reject(new Error("Cloudinary network/CORS error. Check your internet connection and try again."));
+      xhr.ontimeout = () => reject(new Error("Cloudinary upload timed out. Try a smaller file or a faster connection."));
       xhr.timeout = 180000;
       xhr.send(fd);
     }catch(err){ reject(err); }
@@ -5218,6 +5225,17 @@ function yesterdayKey(){
 
 function dmChatId(a, b){
   return [String(a || ""), String(b || "")].sort().join("__");
+}
+
+async function ensureDmChatDoc(otherId){
+  if(!currentUser || !otherId || otherId === currentUser.id) throw new Error("Chat recipient is invalid.");
+  const cid = dmChatId(currentUser.id, otherId);
+  // Merge works for both a new room and an older room. Firestore rules below
+  // allow only the same two participants to remain in this room.
+  await setDoc(doc(db, "chats", cid), {
+    participants: [currentUser.id, otherId].sort()
+  }, { merge: true });
+  return cid;
 }
 
 function timeAgo(ms){
@@ -6222,7 +6240,7 @@ function startRealtimeListeners(){
     });
     stories = nextStories;
     renderStories();
-  }, (err) => console.warn("Stories listener:", err?.code));
+  }, (err) => { console.error("Stories listener failed:", err); showToast(`Stories unavailable: ${err?.code || err?.message || "Firestore permission error"}`, "danger"); });
 
   unsubStreaks = onSnapshot(query(collection(db, "streaks"), where("uid", "==", currentUser.id)), (snap) => {
     if(!currentUser) return;
@@ -6478,22 +6496,27 @@ function focusUserSearch(){
 }
 
 async function startNewChat(otherId){
-  if(!currentUser || !otherId) return;
+  if(!currentUser || !otherId || otherId === currentUser.id) return;
   if(isUserBlockedEitherWay(otherId)){
     showToast(isBlockedByMe(otherId) ? "You blocked this user." : "This user has blocked you.", "danger");
     return;
   }
   const cid = dmChatId(currentUser.id, otherId);
-  chatMeta[cid] = { type: "dm", otherId };
-  if(deletedChats.has(cid)){
-    deletedChats.delete(cid);
-    try{ await deleteDoc(doc(db, "deletedChats", `${currentUser.id}__${cid}`)); }catch(e){}
+  try{
+    await ensureDmChatDoc(otherId);
+    chatMeta[cid] = { type: "dm", otherId };
+    if(deletedChats.has(cid)){
+      deletedChats.delete(cid);
+      try{ await deleteDoc(doc(db, "deletedChats", `${currentUser.id}__${cid}`)); }catch(e){}
+    }
+    document.getElementById("userSearchBox")?.classList.remove("show");
+    const sInp = document.getElementById("chatSearch");
+    if(sInp) sInp.value = "";
+    openChat(cid);
+  }catch(e){
+    console.error("Open direct chat failed:", e);
+    showToast(`Could not open chat: ${e?.code || e?.message || "Firestore permission error"}`, "danger");
   }
-  try{ await setDoc(doc(db, "chats", cid), { participants: [currentUser.id, otherId] }, { merge: true }); }catch(e){}
-  document.getElementById("userSearchBox")?.classList.remove("show");
-  const sInp = document.getElementById("chatSearch");
-  if(sInp) sInp.value = "";
-  openChat(cid);
 }
 
 async function openSocialChat(otherId){
@@ -6779,11 +6802,9 @@ async function sendMessage(){
   const inp = document.getElementById("messageInput");
   const text = (inp?.value || "").trim();
   if(!text) return;
-
-  if(deletedChats.has(currentChat)){
-    deletedChats.delete(currentChat);
-    try{ await deleteDoc(doc(db, "deletedChats", `${currentUser.id}__${currentChat}`)); }catch(e){}
-  }
+  const sendBtn = document.querySelector("#messageInput")?.closest(".chat-composer")?.querySelector(".send-btn")
+    || document.querySelector(".send-btn");
+  if(sendBtn) sendBtn.disabled = true;
 
   const msgPayload = {
     sender: currentUser.id,
@@ -6802,18 +6823,25 @@ async function sendMessage(){
     };
   }
 
-  if(inp){ inp.value = ""; inp.style.height = "auto"; }
-  cancelReply();
-  clearTimeout(typingTimeoutId);
-  setDoc(doc(db, "users", currentUser.id), { typingIn: "" }, { merge: true }).catch(() => {});
-
   try{
-    if(meta?.type === "dm") await setDoc(doc(db, "chats", currentChat), { participants: [currentUser.id, meta.otherId] }, { merge: true });
+    if(meta?.type === "dm") await ensureDmChatDoc(meta.otherId);
+    else if(meta?.type === "group"){
+      const group = groups[meta.groupId];
+      if(!group || !(group.members || []).includes(currentUser.id)) throw new Error("You are not a member of this group.");
+    } else throw new Error("Chat room is not ready. Reopen the chat and try again.");
+
     await addDoc(collection(db, "chats", currentChat, "messages"), msgPayload);
     if(meta?.type === "dm") await updateStreakOnSend(meta.otherId);
+    if(inp){ inp.value = ""; inp.style.height = "auto"; }
+    cancelReply();
+    clearTimeout(typingTimeoutId);
+    setDoc(doc(db, "users", currentUser.id), { typingIn: "" }, { merge: true }).catch(() => {});
+    showToast("Message sent", "success");
   }catch(err){
     console.error("Send message failed:", err);
-    showToast("Failed to send message.", "danger");
+    showToast(`Message not sent: ${err?.code || err?.message || "Check Firestore rules"}`, "danger");
+  }finally{
+    if(sendBtn) sendBtn.disabled = false;
   }
 }
 
@@ -6855,7 +6883,11 @@ async function sendMedia(input, kind){
       payload.replyTo = { id: replyTo.id, senderName: replyTo.senderName, text: truncate(replyTo.text, 70) };
     }
     cancelReply();
-    if(meta?.type === "dm") await setDoc(doc(db, "chats", currentChat), { participants: [currentUser.id, meta.otherId] }, { merge: true });
+    if(meta?.type === "dm") await ensureDmChatDoc(meta.otherId);
+    else if(meta?.type === "group"){
+      const group = groups[meta.groupId];
+      if(!group || !(group.members || []).includes(currentUser.id)) throw new Error("You are not a member of this group.");
+    }
     await addDoc(collection(db, "chats", currentChat, "messages"), payload);
     if(meta?.type === "dm") await updateStreakOnSend(meta.otherId);
     finishGlobalLoader("Sent");
@@ -6895,6 +6927,11 @@ async function toggleRecording(){
         startSimulatedLoader("Uploading voice message...", 15);
         showUploadProgress("Uploading voice...", 15);
         try{
+          if(meta?.type === "dm") await ensureDmChatDoc(meta.otherId);
+          else if(meta?.type === "group"){
+            const group = groups[meta.groupId];
+            if(!group || !(group.members || []).includes(currentUser.id)) throw new Error("You are not a member of this group.");
+          }
           const url = await uploadToCloudinaryWithProgress(file, (pct) => showUploadProgress("Uploading voice...", pct));
           await addDoc(collection(db, "chats", currentChat, "messages"), {
             sender: currentUser.id, text: "", type: "audio", mediaUrl: url,
@@ -7417,10 +7454,11 @@ async function deleteGroup(gid){
   }catch(e){ showToast("Could not delete group.", "danger"); }
 }
 
-/* ===== STORIES (MUTUAL FOLLOWERS ONLY) ===== */
+/* ===== STORIES (OWN STORIES + FOLLOWED ACCOUNTS) ===== */
 function getVisibleStories(){
   if(!currentUser) return [];
-  return stories.filter(s => !isUserBlockedEitherWay(s.uid) && isMutualFriend(s.uid));
+  const following = Array.isArray(currentUser.following) ? currentUser.following : [];
+  return stories.filter(s => !isUserBlockedEitherWay(s.uid) && (s.uid === currentUser.id || following.includes(s.uid)));
 }
 
 function getStoryTimestampMs(story){
@@ -7444,7 +7482,7 @@ function renderStories(){
   if(!currentUser){ box.innerHTML = ""; return; }
   const groups = getGroupedVisibleStories();
   if(!groups.length){
-    box.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--muted);padding:40px 20px;font-size:13.5px;">No stories from mutual followers yet. Follow each other to see stories!</div>`;
+    box.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--muted);padding:40px 20px;font-size:13.5px;">No stories yet. Follow people to see their stories, or add your own!</div>`;
     return;
   }
   box.innerHTML = groups.map(group => {
@@ -7525,7 +7563,8 @@ async function createStory(){
     renderStories();
   }catch(e){
     if(file) hideGlobalLoaderImmediately();
-    showToast("Could not publish story.", "danger");
+    console.error("Publish story Firestore error:", e);
+    showToast(`Could not publish story: ${e?.code || e?.message || "Check Firestore stories permissions"}`, "danger");
   }
 }
 
@@ -8009,32 +8048,33 @@ function clearQaImage(){
   if(box) box.innerHTML = "";
 }
 
+let isPublishingQaPost = false;
 async function postQuestion(){
   if(!currentUser){ showToast("Please login first.", "danger"); return; }
-  const todayCount = await refreshTodayPostsCountFromDb(currentUser.id);
-  updateDailyLimitUI();
-  if(todayCount >= MAX_DAILY_POSTS){
-    showToast(`Daily limit reached: maximum ${MAX_DAILY_POSTS} posts per day.`, "danger");
-    return;
-  }
-  const text = (document.getElementById("qaInput")?.value || "").trim();
-  if(!text && !qaAttachedImage){ showToast("Write something or attach photo/video.", "danger"); return; }
-
-  const att = qaAttachedImage;
-  let imageUrl = "", mediaType = "";
-  if(att){
-    startSimulatedLoader(att.isVideo ? "Uploading reel video..." : "Uploading post photo...", 10);
-    try{
-      imageUrl = await uploadToCloudinaryWithProgress(att.file);
-      mediaType = att.isVideo ? "video" : "image";
-    }catch(err){
-      hideGlobalLoaderImmediately();
-      showToast(err?.message || "Media upload failed.", "danger");
+  if(isPublishingQaPost) return;
+  isPublishingQaPost = true;
+  const publishBtn = document.getElementById("qaPublishBtn");
+  if(publishBtn) publishBtn.disabled = true;
+  let loaderStarted = false;
+  try{
+    const todayCount = await refreshTodayPostsCountFromDb(currentUser.id);
+    updateDailyLimitUI();
+    if(todayCount >= MAX_DAILY_POSTS){
+      showToast(`Daily limit reached: maximum ${MAX_DAILY_POSTS} posts per day.`, "danger");
       return;
     }
-  }
+    const text = (document.getElementById("qaInput")?.value || "").trim();
+    if(!text && !qaAttachedImage){ showToast("Write something or attach photo/video.", "danger"); return; }
 
-  try{
+    const att = qaAttachedImage;
+    let imageUrl = "", mediaType = "";
+    if(att){
+      loaderStarted = true;
+      startSimulatedLoader(att.isVideo ? "Uploading reel video..." : "Uploading post photo...", 10);
+      imageUrl = await uploadToCloudinaryWithProgress(att.file);
+      mediaType = att.isVideo ? "video" : "image";
+    }
+
     const nowMs = Date.now();
     const docRef = await addDoc(collection(db, "qa"), {
       uid: currentUser.id, text, image: imageUrl, mediaType, likes: [], views: 0,
@@ -8049,12 +8089,24 @@ async function postQuestion(){
     updateDailyLimitUI();
     renderQa();
     renderProfile();
-    if(att) finishGlobalLoader("Posted");
+    if(loaderStarted) finishGlobalLoader("Posted");
     showToast("Post published!", "success");
   }catch(err){
-    if(att) hideGlobalLoaderImmediately();
-    console.error("Post error:", err);
-    showToast("Could not publish post.", "danger");
+    if(loaderStarted) hideGlobalLoaderImmediately();
+    console.error("Post publish failed:", err);
+    const code = String(err?.code || "");
+    let message = err?.message || "Unknown error";
+    if(code.includes("permission-denied")){
+      message = "Firebase Firestore permission denied: your Rules must allow signed-in users to create documents in the qa collection.";
+    }else if(code.includes("unauthenticated")){
+      message = "Firebase session expired. Please log out and log in again.";
+    }else if(code.includes("unavailable")){
+      message = "Firebase is temporarily unavailable. Check your internet connection and try again.";
+    }
+    showToast(message, "danger");
+  }finally{
+    isPublishingQaPost = false;
+    if(publishBtn) publishBtn.disabled = false;
   }
 }
 
