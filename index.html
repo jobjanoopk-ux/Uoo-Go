@@ -4905,21 +4905,21 @@ import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, si
 import { getFirestore, collection, doc, setDoc, getDoc, addDoc, deleteDoc, updateDoc, query, where, getDocs, onSnapshot, serverTimestamp, arrayUnion, arrayRemove, increment } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js";
 
 const firebaseConfig = {
-  apiKey: "AIzaSyD5L__mrY6HIl5V5HtsRk6V-5jOJejBwME",
-  authDomain: "uoo-go.firebaseapp.com",
-  projectId: "uoo-go",
-  storageBucket: "uoo-go.firebasestorage.app",
-  messagingSenderId: "1057670526230",
-  appId: "1:1057670526230:web:a194206848036d6ffa0c37",
-  measurementId: "G-0KMSR1HELS"
+  apiKey: "AIzaSyBJHjH_TV3qMWCWD5Ewc0s95gOvxVecjPw",
+  authDomain: "uoo-go-509b0.firebaseapp.com",
+  projectId: "uoo-go-509b0",
+  storageBucket: "uoo-go-509b0.firebasestorage.app",
+  messagingSenderId: "879415047822",
+  appId: "1:879415047822:web:360a70a330295319bd3bdf",
+  measurementId: "G-6HS89H4J7M"
 };
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = getFirestore(app);
 
-const CLOUDINARY_CLOUD_NAME = "rkmm5vma";
-const CLOUDINARY_UPLOAD_PRESET = "uoo-go";
+const CLOUDINARY_CLOUD_NAME = "cqorvh7w";
+const CLOUDINARY_UPLOAD_PRESET = "UOO GO";
 
 const MAX_VIDEO_SECONDS = 20;
 const MAX_DAILY_POSTS = 5;
@@ -5984,13 +5984,21 @@ async function handleAuth(){
         }
       }catch(lookupErr){ console.warn("Username lookup skipped."); }
       const cred = await createUserWithEmailAndPassword(auth, email, password);
-      await setDoc(doc(db, "users", cred.user.uid), {
-        name, username, bio: "Uoo Go user", link: "", image: "",
-        followers: [], following: [], savedPosts: [], email,
-        online: true, typingIn: "", lastSeen: serverTimestamp(), created: serverTimestamp()
-      });
-      finishGlobalLoader("Account created");
-      showToast("Account created!", "success");
+      // Firebase Authentication account creation is independent from Firestore.
+      // Keep the user signed in even if Firestore rules temporarily reject profile creation.
+      try{
+        await setDoc(doc(db, "users", cred.user.uid), {
+          name, username, bio: "Uoo Go user", link: "", image: "",
+          followers: [], following: [], savedPosts: [], email,
+          online: true, typingIn: "", lastSeen: serverTimestamp(), created: serverTimestamp()
+        });
+        finishGlobalLoader("Account created");
+        showToast("Account created!", "success");
+      }catch(profileErr){
+        console.error("Profile creation blocked by Firestore:", profileErr);
+        finishGlobalLoader("Account created");
+        showToast("Account created. Profile database access needs Firestore rules.", "warning");
+      }
     } else {
       await signInWithEmailAndPassword(auth, email, password);
       finishGlobalLoader("Signed in");
@@ -6006,7 +6014,11 @@ async function handleAuth(){
     else if(code.includes("invalid-email")) msg = "Invalid email address.";
     else if(code.includes("wrong-password") || code.includes("invalid-credential")) msg = "Wrong email or password.";
     else if(code.includes("user-not-found")) msg = "No account found. Please create one.";
-    else if(code.includes("permission-denied")) msg = "Permission denied. Check Firestore rules.";
+    else if(code.includes("permission-denied")) msg = "Firestore permission denied. Publish the required Firestore rules.";
+    else if(code.includes("operation-not-allowed")) msg = "Email/Password sign-in is disabled. Enable it in Firebase Authentication > Sign-in method.";
+    else if(code.includes("network-request-failed")) msg = "Network request failed. Check your internet connection and Firebase authorized domain.";
+    else if(code.includes("unauthorized-domain")) msg = "This website domain is not authorized. Add it in Firebase Authentication > Settings > Authorized domains.";
+    else if(code.includes("too-many-requests")) msg = "Too many attempts. Please wait a little and try again.";
     if(errEl) errEl.textContent = msg;
   }
 }
@@ -6107,16 +6119,29 @@ onAuthStateChanged(auth, async (user) => {
   if(user){
     startSimulatedLoader("Loading your profile & feed...", 90);
     try{
-      const snap = await getDoc(doc(db, "users", user.uid));
-      if(snap.exists()) currentUser = { id: user.uid, ...snap.data() };
-      else {
-        currentUser = { id: user.uid, name: "User", username: "user", bio: "", link: "", image: "", following: [], followers: [], savedPosts: [], email: user.email };
-        try{ await setDoc(doc(db, "users", user.uid), { ...currentUser, online: true, typingIn: "", lastSeen: serverTimestamp(), created: serverTimestamp() }); }catch(e){}
+      // A Firestore profile read must never trap a successfully authenticated user
+      // behind the full-screen loader. Fall back to a local profile if rules deny it.
+      try{
+        const snap = await getDoc(doc(db, "users", user.uid));
+        if(snap.exists()) currentUser = { id: user.uid, ...snap.data() };
+        else currentUser = null;
+      }catch(profileReadErr){
+        console.error("Firestore profile read failed:", profileReadErr);
+        currentUser = null;
+      }
+      if(!currentUser){
+        currentUser = { id: user.uid, name: user.displayName || "User", username: "user_" + user.uid.slice(0, 6), bio: "", link: "", image: "", following: [], followers: [], savedPosts: [], email: user.email };
+        try{
+          await setDoc(doc(db, "users", user.uid), { ...currentUser, online: true, typingIn: "", lastSeen: serverTimestamp(), created: serverTimestamp() }, { merge: true });
+        }catch(profileWriteErr){
+          console.error("Firestore profile write failed:", profileWriteErr);
+        }
       }
       if(!Array.isArray(currentUser.savedPosts)) currentUser.savedPosts = [];
       if(!Array.isArray(currentUser.following)) currentUser.following = [];
       if(!Array.isArray(currentUser.followers)) currentUser.followers = [];
-      try{ await setDoc(doc(db, "users", user.uid), { online: true, typingIn: "", lastSeen: serverTimestamp() }, { merge: true }); }catch(e){}
+      try{ await setDoc(doc(db, "users", user.uid), { online: true, typingIn: "", lastSeen: serverTimestamp() }, { merge: true }); }
+      catch(presenceErr){ console.warn("Presence update blocked by Firestore rules:", presenceErr); }
 
       cleanupRealtimeListeners();
       const setOnline = async (v) => {
@@ -6130,15 +6155,18 @@ onAuthStateChanged(auth, async (user) => {
       window.addEventListener("beforeunload", beforeUnloadHandlerRef);
       presenceIntervalId = setInterval(() => setOnline(!document.hidden), 60000);
 
+      // Reveal the app before starting optional realtime feeds; feed permission
+      // problems should not leave authentication appearing to load forever.
       authScreen?.classList.add("hidden");
       syncSidebarUserHeader();
-      startRealtimeListeners();
-      renderProfile();
+      try{ startRealtimeListeners(); }catch(listenerErr){ console.error("Realtime startup failed:", listenerErr); }
+      try{ renderProfile(); }catch(renderErr){ console.error("Profile render failed:", renderErr); }
       finishGlobalLoader("Ready");
     }catch(err){
       hideGlobalLoaderImmediately();
       console.error("Auth state load error:", err);
-      showToast("Failed to load profile.", "danger");
+      authScreen?.classList.remove("hidden");
+      showToast("Signed in, but profile setup needs attention. Check Firestore rules.", "warning");
     }
   } else {
     cleanupRealtimeListeners();
