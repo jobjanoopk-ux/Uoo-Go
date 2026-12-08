@@ -2888,17 +2888,18 @@ img, video {
   padding-left: 0;
 }
 .qa-media {
-  max-width: 100%;
-  max-height: 280px;
+  width: 84px;
+  height: 84px;
+  max-width: 84px;
+  max-height: 84px;
   border-radius: 10px;
-  margin-top: 8px;
+  margin: 0 0 7px 36px;
   display: block;
   background: #000;
+  object-fit: cover;
 }
-img.qa-media {
-  cursor: zoom-in;
-  object-fit: contain;
-}
+.qa-reply.nested .qa-media { margin-left: 0; }
+img.qa-media { cursor: zoom-in; object-fit: cover; }
 .qa-reply-body .reply-mention {
   color: var(--accent);
   font-weight: 700;
@@ -5106,6 +5107,7 @@ let storyReactions = {};
 let currentChat = null;
 let chatFilter = "all";
 let feedSort = "top";
+let feedRankOrderCache = []; // Stable per-session recommendation order; engagement updates do not reshuffle the feed.
 let replyTo = null;
 
 let unsubStories = null;
@@ -5667,7 +5669,7 @@ function renderReelActionRail(reel){
   const liked = Array.isArray(reel.likes) && reel.likes.includes(currentUser?.id);
   const saved = Array.isArray(currentUser?.savedPosts) && currentUser.savedPosts.includes(reel.id);
   const likesCount = Array.isArray(reel.likes) ? reel.likes.length : 0;
-  const commentsCount = (allRepliesCache[reel.id] || []).filter(r => !isUserBlockedEitherWay(r.uid)).length;
+  const commentsCount = Math.max(Number(reel.commentsCount || 0), (allRepliesCache[reel.id] || []).filter(r => !isUserBlockedEitherWay(r.uid)).length);
   rail.innerHTML = `
     <button class="reels-rail-btn ${liked ? "liked" : ""}" onclick="toggleQaLike('${escapeHTML(reel.id)}')"><div class="reels-rail-icon">${liked ? "♥" : "♡"}</div><span>${formatCompactCount(likesCount)}</span></button>
     <button class="reels-rail-btn" onclick="openReelCommentsSheet()"><div class="reels-rail-icon">💬</div><span id="reelRailCommentsCount">${formatCompactCount(commentsCount)}</span></button>
@@ -5717,7 +5719,7 @@ function renderCurrentReel(){
   const saved = Array.isArray(currentUser?.savedPosts) && currentUser.savedPosts.includes(reel.id);
   const likesCount = Array.isArray(reel.likes) ? reel.likes.length : 0;
   const viewsCount = getPostViews(reel);
-  const commentsCount = (allRepliesCache[reel.id] || []).filter(r => !isUserBlockedEitherWay(r.uid)).length;
+  const commentsCount = Math.max(Number(reel.commentsCount || 0), (allRepliesCache[reel.id] || []).filter(r => !isUserBlockedEitherWay(r.uid)).length);
 
   const safeAuthorImg = getSafeUrl(author.image);
   const dpHtml = safeAuthorImg
@@ -5833,7 +5835,7 @@ function renderReelCommentsDrawer(){
   const all = (allRepliesCache[reel.id] || []).filter(r => !isUserBlockedEitherWay(r.uid));
   if(titleEl) titleEl.textContent = `Comments (${all.length})`;
   const railCountEl = document.getElementById("reelRailCommentsCount");
-  if(railCountEl) railCountEl.textContent = formatCompactCount(all.length);
+  if(railCountEl) railCountEl.textContent = String(all.length);
 
   if(all.length === 0){
     listEl.innerHTML = `<div style="color:var(--muted);font-size:13px;text-align:center;padding:30px 12px;">No comments yet. Be the first to comment!</div>`;
@@ -5867,7 +5869,7 @@ function renderReelCommentsDrawer(){
     const targetReplyId = isNested && r.parentId ? r.parentId : r.id;
     const children = !isNested ? (childrenByParent[r.id] || []) : [];
     const nestedHtml = children.length > 0
-      ? `<div class="nested-replies">${children.map(c => renderItem(c, true)).join("")}</div>`
+      ? `<div class="nested-replies"><div style="font-size:11px;color:var(--muted);font-weight:700;margin:4px 0 6px;">${children.length} ${children.length === 1 ? "reply" : "replies"}</div>${children.map(c => renderItem(c, true)).join("")}</div>`
       : "";
 
     return `
@@ -5877,7 +5879,7 @@ function renderReelCommentsDrawer(){
           <span class="rn" onclick="closeReelsViewer();openPublicProfile('${escapeHTML(r.uid)}')" style="cursor:pointer;">${escapeHTML(mine ? currentUser.name : u.name)}</span>
           <span class="rt">• ${timeStr}</span>
         </div>
-        <div class="qa-reply-body">${mention}${escapeHTML(r.text || "")}${mediaHtml}</div>
+        <div class="qa-reply-body">${mediaHtml}${mention}${escapeHTML(r.text || "")}</div>
         <div class="qa-reply-actions">
           <button class="${liked ? "liked" : ""}" onclick="toggleQaReplyLike('${escapeHTML(reel.id)}','${escapeHTML(r.id)}');renderReelCommentsDrawer();">♥ ${likesCount}</button>
           <button onclick="setReelCommentReplyTarget('${escapeHTML(targetReplyId)}','${escapeHTML(r.uid)}','${escapeHTML(mine ? currentUser.username : (u.username || "user"))}')">Reply</button>
@@ -5927,6 +5929,7 @@ async function submitReelComment(){
 
   try{
     await addDoc(collection(db, "qa", reel.id, "replies"), replyData);
+    try{ await updateDoc(doc(db, "qa", reel.id), { commentsCount: increment(1) }); }catch(counterErr){ console.warn("Reel comment counter update skipped:", counterErr?.code); }
     if(inp){ inp.value = ""; inp.style.height = "auto"; }
     clearReelCommentMedia();
     reelsState.replyTo = null;
@@ -6225,6 +6228,15 @@ onAuthStateChanged(auth, async (user) => {
       // problems should not leave authentication appearing to load forever.
       authScreen?.classList.add("hidden");
       syncSidebarUserHeader();
+      // Auth persistence stays enabled unless the user explicitly signs out.
+      // Every fresh authenticated launch starts on Social; realtime request
+      // updates must not navigate to Chats or open a conversation.
+      closeChat();
+      document.querySelectorAll(".page").forEach(page => page.classList.remove("active"));
+      document.getElementById("qaPage")?.classList.add("active");
+      document.querySelectorAll(".nav-btn").forEach(nav => nav.classList.remove("active"));
+      document.querySelector(".nav-btn")?.classList.add("active");
+      document.querySelectorAll("#mobileNav button").forEach((nav, index) => nav.classList.toggle("active", index === 0));
       try{ startRealtimeListeners(); }catch(listenerErr){ console.error("Realtime startup failed:", listenerErr); }
       try{ renderProfile(); }catch(renderErr){ console.error("Profile render failed:", renderErr); }
       finishGlobalLoader("Ready");
@@ -6395,9 +6407,8 @@ function startRealtimeListeners(){
     sentMessageRequests = nextSent;
     renderChatRequestTray();
 
-    // When the recipient accepts, turn the outgoing request into a usable DM
-    // for the requester too. Creating the same deterministic room ID on both
-    // sides makes the chat appear in both users' realtime chat lists.
+    // An accepted request makes the DM available in the Chats list, but must
+    // never navigate away from Social or open a conversation automatically.
     const accepted = nextSent.filter(r => r.status === "accepted" && r.to && !handledAcceptedRequestIds.has(r.id));
     accepted.forEach(r => handledAcceptedRequestIds.add(r.id));
     accepted.forEach(async (r) => {
@@ -6406,12 +6417,8 @@ function startRealtimeListeners(){
         const cid = await ensureDmChatDoc(r.to);
         chatMeta[cid] = { type: "dm", otherId: r.to };
         renderChats();
-        showPage("chats");
-        await openChat(cid);
-        showToast("Request accepted. Chat is ready!", "success");
       }catch(e){
         console.error("Accepted request chat setup failed:", e);
-        showToast(`Request accepted, but chat could not open: ${e?.code || e?.message || "Firestore rules"}`, "danger");
       }
     });
   }, (err) => console.warn("SentRequests listener:", err?.code));
@@ -6595,6 +6602,7 @@ function setChatFilter(filter, btn){
 
 function setFeedSort(sort, btn){
   feedSort = sort || "top";
+  if(feedSort === "top") feedRankOrderCache = [];
   document.querySelectorAll("#feedSortRow .feed-sort-chip").forEach(c => c.classList.toggle("active", c === btn));
   renderQa();
 }
@@ -7730,11 +7738,9 @@ async function deleteGroup(gid){
 /* ===== STORIES (OWN STORIES + FOLLOWED ACCOUNTS) ===== */
 function getVisibleStories(){
   if(!currentUser) return [];
-  // Stories are visible to every signed-in account (public story feed), except
-  // accounts blocked in either direction. The old following-only filter hid a
-  // perfectly published story from a second test account that did not follow
-  // the publisher, making upload appear successful while the story was absent.
-  return stories.filter(s => s.uid && !isUserBlockedEitherWay(s.uid));
+  // Only own stories and stories from users whose follow request was accepted.
+  const following = new Set(Array.isArray(currentUser.following) ? currentUser.following : []);
+  return stories.filter(s => s.uid && (s.uid === currentUser.id || following.has(s.uid)) && !isUserBlockedEitherWay(s.uid));
 }
 
 function getStoryTimestampMs(story){
@@ -8074,32 +8080,28 @@ function getRankedQaPosts(){
   if(feedSort === "mine" && currentUser){
     return visible.filter(p => p.uid === currentUser.id).sort((a,b)=>getPostTimestampMs(b)-getPostTimestampMs(a));
   }
-  if(feedSort === "latest") return [...visible].sort((a,b)=>getPostTimestampMs(b)-getPostTimestampMs(a));
 
-  // Personalized discovery: recent activity, likes, views, comments, followed creators,
-  // and hashtags from posts the current user has liked all contribute to ranking.
-  const likedPosts = currentUser ? visible.filter(p => Array.isArray(p.likes) && p.likes.includes(currentUser.id)) : [];
-  const tagAffinity = new Map();
-  likedPosts.forEach(p => extractPostHashtags(p.text).forEach(tag => tagAffinity.set(tag,(tagAffinity.get(tag)||0)+1)));
-  const followed = new Set(currentUser?.following || []);
-  const authorAffinity = new Map();
-  likedPosts.forEach(p => authorAffinity.set(p.uid,(authorAffinity.get(p.uid)||0)+1));
-  const now = Date.now();
-  const score = p => {
+  // For You recommendation score: recent posts, genuine engagement, and a
+  // modest boost for followed creators. Cache the order so live like/view
+  // updates cannot move cards while someone is reading or scrolling.
+  const followingSet = new Set(currentUser?.following || []);
+  const score = (p) => {
+    const ageHours = Math.max(0, (Date.now() - getPostTimestampMs(p)) / 3600000);
+    const freshness = 100 / (1 + ageHours / 30);
     const likes = Array.isArray(p.likes) ? p.likes.length : 0;
+    const comments = Number(p.commentsCount || (allRepliesCache[p.id] || []).length || 0);
     const views = getPostViews(p);
-    const comments = (allRepliesCache[p.id] || []).length;
-    const ageHours = Math.max(0,(now-getPostTimestampMs(p))/3600000);
-    const freshness = 1 / Math.pow(1 + ageHours/18, .72);
-    const engagement = Math.log1p(likes)*2.2 + Math.log1p(views)*.55 + Math.log1p(comments)*1.7;
-    const personalLike = Array.isArray(p.likes) && p.likes.includes(currentUser?.id) ? 1.28 : 1;
-    const creatorBoost = 1 + Math.min(.45,(authorAffinity.get(p.uid)||0)*.12);
-    const followBoost = followed.has(p.uid) ? 1.22 : 1;
-    const tagBoost = extractPostHashtags(p.text).reduce((sum,t)=>sum+Math.min(.35,(tagAffinity.get(t)||0)*.08),0);
-    const deterministicJitter = (((p.id||"").split("").reduce((a,c)=>a+c.charCodeAt(0),0)+Math.floor(qaSessionSeed*1000))%13)*.006;
-    return (1 + engagement) * freshness * personalLike * creatorBoost * followBoost * (1+tagBoost) + deterministicJitter;
+    const engagement = Math.log1p(likes * 2 + comments * 3 + views * 0.08) * 8;
+    const affinity = p.uid === currentUser?.id ? 5 : (followingSet.has(p.uid) ? 12 : 0);
+    return freshness + engagement + affinity;
   };
-  return [...visible].sort((a,b)=>score(b)-score(a));
+  const visibleIds = new Set(visible.map(p => p.id));
+  const existing = feedRankOrderCache.filter(id => visibleIds.has(id));
+  const known = new Set(existing);
+  const newcomers = visible.filter(p => !known.has(p.id)).sort((a,b) => score(b) - score(a));
+  feedRankOrderCache = [...newcomers.map(p => p.id), ...existing];
+  const byId = new Map(visible.map(p => [p.id, p]));
+  return feedRankOrderCache.map(id => byId.get(id)).filter(Boolean);
 }
 
 function renderReelsStrip3(reels){
@@ -8162,6 +8164,8 @@ function searchHashtag(tag){
 function renderQa(){
   const feed = document.getElementById("qaFeed");
   if(!feed) return;
+  const feedScrollTop = feed.scrollTop;
+  const pageScrollTop = document.getElementById("qaPage")?.scrollTop || 0;
   const ranked = getRankedQaPosts();
   const reels = ranked.filter(p => isVideoPost(p));
   const nonReelPosts = ranked.filter(p => !isVideoPost(p));
@@ -8179,7 +8183,7 @@ function renderQa(){
     const saved = Array.isArray(currentUser?.savedPosts) && currentUser.savedPosts.includes(p.id);
     const likesCount = Array.isArray(p.likes) ? p.likes.length : 0;
     const viewsCount = getPostViews(p);
-    const commentsCount = (allRepliesCache[p.id] || []).filter(r => !isUserBlockedEitherWay(r.uid)).length;
+    const commentsCount = Math.max(Number(p.commentsCount || 0), (allRepliesCache[p.id] || []).filter(r => !isUserBlockedEitherWay(r.uid)).length);
     const timeStr = timeAgo(getPostTimestampMs(p));
 
     let mediaHtml = "";
@@ -8304,6 +8308,9 @@ function renderQa(){
   }
 
   feed.innerHTML = html;
+  feed.scrollTop = feedScrollTop;
+  const qaPage = document.getElementById("qaPage");
+  if(qaPage) qaPage.scrollTop = pageScrollTop;
 }
 
 /* ===== POST COMPOSER, EDIT & DELETE ===== */
@@ -8579,7 +8586,12 @@ function subscribeQaReplies(postId){
     snap.forEach(d => list.push({ id: d.id, ...d.data() }));
     list.sort((a, b) => (a.created?.toMillis?.() || 0) - (b.created?.toMillis?.() || 0));
     allRepliesCache[postId] = list;
-    if(openComments.has(postId)) renderQa();
+    if(openComments.has(postId)){
+      const feed = document.getElementById("qaFeed");
+      const feedTop = feed?.scrollTop || 0;
+      renderQa();
+      if(feed) feed.scrollTop = feedTop;
+    }
     if(getActiveReelPost()?.id === postId){
       if(reelsState.commentsOpen) renderReelCommentsDrawer();
       renderReelActionRail(getActiveReelPost());
@@ -8618,7 +8630,7 @@ function renderQaRepliesList(postId){
     const targetReplyId = isNested && r.parentId ? r.parentId : r.id;
     const children = !isNested ? (childrenByParent[r.id] || []) : [];
     const nestedHtml = children.length > 0
-      ? `<div class="nested-replies">${children.map(c => renderItem(c, true)).join("")}</div>`
+      ? `<div class="nested-replies"><div style="font-size:11px;color:var(--muted);font-weight:700;margin:4px 0 6px;">${children.length} ${children.length === 1 ? "reply" : "replies"}</div>${children.map(c => renderItem(c, true)).join("")}</div>`
       : "";
 
     return `
@@ -8628,7 +8640,7 @@ function renderQaRepliesList(postId){
           <span class="rn" onclick="openPublicProfile('${escapeHTML(r.uid)}')" style="cursor:pointer;">${escapeHTML(mine ? currentUser.name : u.name)}</span>
           <span class="rt">• ${timeStr}</span>
         </div>
-        <div class="qa-reply-body">${mention}${escapeHTML(r.text || "")}${mediaHtml}</div>
+        <div class="qa-reply-body">${mediaHtml}${mention}${escapeHTML(r.text || "")}</div>
         <div class="qa-reply-actions">
           <button class="${liked ? "liked" : ""}" onclick="toggleQaReplyLike('${escapeHTML(postId)}','${escapeHTML(r.id)}')">♥ ${likesCount}</button>
           <button onclick="startReplyToReply('${escapeHTML(postId)}','${escapeHTML(targetReplyId)}','${escapeHTML(r.uid)}','${escapeHTML(mine ? currentUser.username : (u.username || "user"))}')">Reply</button>
@@ -8722,6 +8734,7 @@ async function postQaReply(postId){
 
   try{
     await addDoc(collection(db, "qa", postId, "replies"), replyData);
+    try{ await updateDoc(doc(db, "qa", postId), { commentsCount: increment(1) }); }catch(counterErr){ console.warn("Comment counter update skipped:", counterErr?.code); }
     if(inp){ inp.value = ""; inp.style.height = "auto"; }
     delete qaReplyAttachments[postId];
     delete replyToReply[postId];
@@ -8951,9 +8964,8 @@ async function sendMessageRequest(targetUid){
       from: currentUser.id, to: targetUid, status: "pending", created: serverTimestamp()
     });
     sentMessageRequests.push({ from: currentUser.id, to: targetUid, status: "pending" });
-    showPage("chats");
     renderChatRequestTray();
-    showToast("Message request sent! It will stay in Chats until they respond.", "success");
+    showToast("Message request sent! You can continue browsing Social; Chats is available from the Chats tab.", "success");
   }catch(e){ showToast("Could not send request.", "danger"); }
 }
 
@@ -8985,10 +8997,23 @@ async function acceptMessageRequest(reqId, fromUid){
     await updateDoc(doc(db, "messageRequests", reqId), { status: "accepted" });
     messageRequests = messageRequests.filter(r => r.id !== reqId);
     updateMessageRequestBadge();
+
+    // Prepare the accepted conversation, but do not navigate to Chats or open it.
+    // The user can open it later by selecting Chats and clicking that conversation.
+    if(fromUid && fromUid !== currentUser.id && !isUserBlockedEitherWay(fromUid)){
+      const cid = dmChatId(currentUser.id, fromUid);
+      await ensureDmChatDoc(fromUid);
+      chatMeta[cid] = { type: "dm", otherId: fromUid };
+    }
+
     closeMessageRequests();
-    showPage("chats");
-    await startNewChat(fromUid);
-  }catch(e){ showToast("Could not accept request.", "danger"); }
+    showPage("qa");
+    closeChat();
+    showToast("Request accepted. You can open the chat whenever you want.", "success");
+  }catch(e){
+    console.error("Accept message request failed:", e);
+    showToast("Could not accept request.", "danger");
+  }
 }
 
 async function rejectMessageRequest(reqId){
