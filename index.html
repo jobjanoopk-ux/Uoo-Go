@@ -4226,6 +4226,34 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
 .story-view.is-paused .story-progress{opacity:.45}
 .story-view.is-paused:after{content:'Ⅱ  PAUSED';position:absolute;z-index:12;left:50%;top:50%;transform:translate(-50%,-50%);padding:9px 15px;border-radius:999px;background:#000b;color:#fff;font-size:12px;font-weight:800;letter-spacing:.08em;pointer-events:none}
 
+
+/* ===== CHAT REQUEST TRAY + MESSAGE ACTION POLISH ===== */
+.chat-request-tray{display:none;padding:10px 12px 2px;border-bottom:1px solid var(--border);background:rgba(110,242,194,.035);max-height:190px;overflow:auto;flex:none}
+.chat-request-tray.show{display:block}
+.chat-request-tray-head{display:flex;align-items:center;justify-content:space-between;margin:0 2px 7px;color:var(--accent);font-size:11px;font-weight:900;letter-spacing:.06em;text-transform:uppercase}
+.chat-request-tray-head.outgoing-head{margin-top:10px;padding-top:9px;border-top:1px solid var(--border);color:var(--accent2)}
+.chat-request-row.outgoing-request{background:rgba(86,200,255,.045)}
+.request-pending-pill{flex:none;padding:5px 8px;border-radius:999px;border:1px solid rgba(86,200,255,.28);background:rgba(86,200,255,.10);color:var(--accent2);font-size:10px;font-weight:850}
+.chat-request-row{display:flex;align-items:center;gap:9px;padding:8px;margin-bottom:7px;border:1px solid var(--border);border-radius:13px;background:var(--panel)}
+.chat-request-row .avatar{width:34px;height:34px;min-width:34px;font-size:12px}
+.chat-request-meta{flex:1;min-width:0}.chat-request-meta b{display:block;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.chat-request-meta small{display:block;color:var(--muted);font-size:10px;margin-top:2px}
+.chat-request-row button{padding:6px 9px;border-radius:9px;font-size:11px;font-weight:800;background:linear-gradient(135deg,var(--accent),var(--accent2));color:#06100d}
+.chat-request-row button.reject{background:rgba(255,92,122,.12);color:var(--danger);border:1px solid rgba(255,92,122,.25)}
+.voice-player{width:min(340px,76vw);min-width:220px;padding:9px 10px;border-radius:15px;background:rgba(5,12,19,.28);border:1px solid rgba(255,255,255,.075);box-shadow:inset 0 1px 0 rgba(255,255,255,.035)}
+.message-row.me .voice-player{background:rgba(0,0,0,.16);border-color:rgba(110,242,194,.14)}
+.voice-play-btn{box-shadow:0 4px 13px rgba(0,0,0,.22);transition:transform .16s ease,filter .16s ease}
+.voice-play-btn:active{transform:scale(.92)}
+.voice-wave{height:39px;border-radius:7px;padding-bottom:3px}
+.voice-progress-line{position:absolute;z-index:4;left:0;bottom:0;width:0;height:2px;border-radius:2px;background:linear-gradient(90deg,var(--accent),var(--accent2));box-shadow:0 0 7px rgba(110,242,194,.6);pointer-events:none;transition:width .08s linear}
+.voice-time-row{font-size:10px;font-weight:700;letter-spacing:.01em}
+.voice-time-row .voice-current{color:var(--accent)}
+.voice-time-row .voice-total{color:#a7b5c9}
+.voice-wave-bars i{background:linear-gradient(180deg,#c2d1e4,#72859e);opacity:.88;transition:background .15s ease}
+.voice-wave-progress{background:linear-gradient(90deg,rgba(110,242,194,.12),rgba(86,200,255,.24));border-right:2px solid var(--accent);box-shadow:2px 0 8px rgba(110,242,194,.3)}
+.voice-player.playing .voice-wave-bars i{background:linear-gradient(180deg,#b8ffe6,#56c8ff)}
+.hashtag-link{display:inline;color:var(--accent);font-weight:750;text-decoration:none;cursor:pointer}
+.hashtag-link:hover{text-decoration:underline;color:#a3ffe1}
+
 </style>
 </head>
 
@@ -4405,6 +4433,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
           <div class="search-label">Uoo Go users</div>
           <div id="userResults"></div>
         </div>
+        <div class="chat-request-tray" id="chatRequestTray" aria-live="polite"></div>
         <div class="chat-items" id="chatItems"></div>
       </div>
 
@@ -4870,7 +4899,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
    ========================================================================== */
 (function(){
   const names = [
-    "showPage","mobilePage","searchEverything","setChatFilter","setFeedSort","focusUserSearch","startNewChat","openSocialChat","openChat","closeChat",
+    "showPage","mobilePage","searchEverything","setChatFilter","setFeedSort","focusUserSearch","startNewChat","openSocialChat","openChat","closeChat","onMessageClick",
     "sendMessage","messageKey","onMessageInput","autoResizeTextarea","toggleRecording","toggleVoicePlayer","seekVoicePlayer","openStoryModal","closeStoryModal","createStory",
     "closeStoryViewer","toggleStoryMute","saveProfile","changeProfileImage","switchAuthTab","authKey","togglePasswordVisibility","handleAuth","logoutUser",
     "toggleSelectMode","exitSelectMode","selectAllMessages","deleteSelectedMessages","closeActionSheet","cancelReply",
@@ -6353,6 +6382,7 @@ function startRealtimeListeners(){
     nextReqs.sort((a, b) => (b.created?.toMillis?.() || 0) - (a.created?.toMillis?.() || 0));
     messageRequests = nextReqs;
     updateMessageRequestBadge();
+    renderChatRequestTray();
   }, (err) => console.warn("MessageRequests listener:", err?.code));
 
   unsubSentRequests = onSnapshot(query(collection(db, "messageRequests"), where("from", "==", currentUser.id)), (snap) => {
@@ -6360,6 +6390,7 @@ function startRealtimeListeners(){
     const nextSent = [];
     snap.forEach(d => nextSent.push({ id: d.id, ...d.data() }));
     sentMessageRequests = nextSent;
+    renderChatRequestTray();
   }, (err) => console.warn("SentRequests listener:", err?.code));
 
   unsubNotifications = onSnapshot(query(collection(db, "notifications"), where("to", "==", currentUser.id)), (snap) => {
@@ -6556,7 +6587,7 @@ function searchEverything(val){
   const matches = allUsers.filter(u => !isUserBlockedEitherWay(u.id) && ((u.name || "").toLowerCase().includes(q) || (u.username || "").toLowerCase().includes(q)));
   if(!matches.length) res.innerHTML = `<div class="username" style="padding:8px">No user found</div>`;
   else res.innerHTML = matches.map(u => `
-    <div class="user-result" onclick="startNewChat('${escapeHTML(u.id)}')">
+    <div class="user-result" onclick="openSocialChat('${escapeHTML(u.id)}')">
       ${avatarHTML(u, "avatar", true)}
       <div class="user-data">
         <div class="user-name">${escapeHTML(u.name || "User")}</div>
@@ -6610,9 +6641,9 @@ async function openSocialChat(otherId){
     return;
   }
   const sent = sentMessageRequests.find(r => r.to === otherId && r.status === "pending");
-  if(sent){ showToast("Message request already sent."); return; }
+  if(sent){ showPage("chats"); renderChatRequestTray(); showToast("Your request is waiting for their response."); return; }
   const received = messageRequests.find(r => r.from === otherId && r.status === "pending");
-  if(received){ showPage("chats"); await startNewChat(otherId); return; }
+  if(received){ showPage("chats"); renderChatRequestTray(); showToast("This user has already sent you a request. Accept it from Chats."); return; }
   await sendMessageRequest(otherId);
 }
 
@@ -6636,7 +6667,33 @@ function updateUnreadChatBadges(total){
   });
 }
 
+function renderChatRequestTray(){
+  const tray = document.getElementById("chatRequestTray");
+  if(!tray) return;
+  const incoming = (messageRequests || []).filter(r => r.status === "pending" && !isUserBlockedEitherWay(r.from));
+  const outgoing = (sentMessageRequests || []).filter(r => r.status === "pending" && !isUserBlockedEitherWay(r.to));
+  if(!incoming.length && !outgoing.length){ tray.classList.remove("show"); tray.innerHTML = ""; return; }
+  tray.classList.add("show");
+  let html = "";
+  if(incoming.length){
+    html += `<div class="chat-request-tray-head"><span>Message requests</span><span>${incoming.length} waiting</span></div>`;
+    html += incoming.map(r => {
+      const u = getUser(r.from) || {name:"User",username:"user"};
+      return `<div class="chat-request-row">${avatarHTML(u)}<div class="chat-request-meta"><b>${escapeHTML(u.name || "User")}</b><small>@${escapeHTML(u.username || "user")} wants to chat</small></div><button onclick="event.stopPropagation();acceptMessageRequest('${escapeHTML(r.id)}','${escapeHTML(r.from)}')">Accept</button><button class="reject" onclick="event.stopPropagation();rejectMessageRequest('${escapeHTML(r.id)}')">Decline</button></div>`;
+    }).join("");
+  }
+  if(outgoing.length){
+    html += `<div class="chat-request-tray-head outgoing-head"><span>Sent requests</span><span>${outgoing.length} awaiting reply</span></div>`;
+    html += outgoing.map(r => {
+      const u = getUser(r.to) || {name:"User",username:"user"};
+      return `<div class="chat-request-row outgoing-request">${avatarHTML(u)}<div class="chat-request-meta"><b>${escapeHTML(u.name || "User")}</b><small>Request sent to @${escapeHTML(u.username || "user")} · Waiting for acceptance</small></div><span class="request-pending-pill">Pending</span></div>`;
+    }).join("");
+  }
+  tray.innerHTML = html;
+}
+
 function renderChats(filterQ=""){
+  renderChatRequestTray();
   const list = document.getElementById("chatItems");
   if(!list) return;
   if(!currentUser){ list.innerHTML = ""; updateUnreadChatBadges(0); return; }
@@ -7083,11 +7140,11 @@ function renderMessages(){
       } else if(m.type === "audio" && safeMediaUrl){
         const waveHeights = [30,48,66,42,78,54,36,70,88,46,60,34,74,52,90,40,62,80,44,68,32,56,84,46,72,38,60,92,48,66,34,76,52,86,42,64,30,72,50,82];
         const waveBars = waveHeights.map(h => `<i style="height:${h}%"></i>`).join("");
-        bodyHtml += `<div class="voice-player" onclick="event.stopPropagation()">
+        bodyHtml += `<div class="voice-player" onclick="event.stopPropagation()" aria-label="Voice message player">
           <button class="voice-play-btn" type="button" aria-label="Play voice message" onclick="toggleVoicePlayer(this)"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></button>
           <div class="voice-wave-wrap">
-            <div class="voice-wave" onclick="seekVoicePlayer(event,this)"><span class="voice-wave-progress"></span><div class="voice-wave-bars">${waveBars}</div></div>
-            <div class="voice-time-row"><span class="voice-current">0:00</span><span class="voice-total">--:--</span></div>
+            <div class="voice-wave" onclick="seekVoicePlayer(event,this)"><span class="voice-wave-progress"></span><span class="voice-progress-line"></span><div class="voice-wave-bars">${waveBars}</div></div>
+            <div class="voice-time-row"><span class="voice-current">Listened 0:00</span><span class="voice-total">Total --:--</span></div>
           </div>
           <audio class="voice-audio" src="${escapeHTML(safeMediaUrl)}" preload="metadata" controlsList="nodownload noplaybackrate" disablepictureinpicture oncontextmenu="return false"></audio>
         </div>`;
@@ -7159,12 +7216,16 @@ function updateVoicePlayer(audio){
   if(!player) return;
   const duration = Number.isFinite(audio.duration) ? audio.duration : 0;
   const current = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
+  const progress = duration ? (current / duration) * 100 : 0;
   const fill = player.querySelector(".voice-wave-progress");
-  if(fill) fill.style.width = `${duration ? (current / duration) * 100 : 0}%`;
+  const line = player.querySelector(".voice-progress-line");
+  if(fill) fill.style.width = `${progress}%`;
+  if(line) line.style.width = `${progress}%`;
   const currentEl = player.querySelector(".voice-current");
   const totalEl = player.querySelector(".voice-total");
-  if(currentEl) currentEl.textContent = formatVoiceTime(current);
-  if(totalEl) totalEl.textContent = formatVoiceTime(duration);
+  if(currentEl) currentEl.textContent = `Listened ${formatVoiceTime(current)}`;
+  if(totalEl) totalEl.textContent = `Total ${formatVoiceTime(duration)}`;
+  player.classList.toggle("playing", !audio.paused);
   const btn = player.querySelector(".voice-play-btn");
   if(btn) btn.innerHTML = audio.paused
     ? '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>'
@@ -7213,7 +7274,7 @@ function openMessageActions(msg){
   const senderUser = isMe ? currentUser : (getUser(msg.sender) || { name: "User" });
   const btns = [];
 
-  ["👍", "❤️", "😂", "🔥"].forEach(emo => {
+  ["👍", "❤️", "😂", "🔥", "😮", "😢", "🙏", "👏"].forEach(emo => {
     btns.push({ label: `React ${emo}`, action: () => toggleMsgReaction(msg.id, emo) });
   });
 
@@ -7271,6 +7332,8 @@ function closeEditMessageModal(){
 }
 async function saveEditedMessage(){
   if(!currentUser || !currentChat || !editingMessageId) return;
+  const existing = (chats[currentChat] || []).find(m => m.id === editingMessageId);
+  if(!existing || existing.sender !== currentUser.id){ showToast("You can only edit your own messages.","danger"); return; }
   const nextText = (document.getElementById("editMessageTextarea")?.value || "").trim();
   if(!nextText){ showToast("Message cannot be empty.", "danger"); return; }
   try{
@@ -7284,11 +7347,15 @@ async function deleteMessageForMe(msgId){
   if(!currentUser || !msgId) return;
   deletedMessages.add(msgId);
   renderMessages();
-  try{ await setDoc(doc(db, "deletedMessages", `${currentUser.id}__${msgId}`), { uid: currentUser.id, msgId }); }catch(e){}
+  renderChats();
+  try{ await setDoc(doc(db, "deletedMessages", `${currentUser.id}__${msgId}`), { uid: currentUser.id, msgId, chatId: currentChat }); }
+  catch(e){ deletedMessages.delete(msgId); renderMessages(); renderChats(); showToast("Could not delete message for you.","danger"); }
 }
 
 async function deleteMessageForEveryone(msgId){
   if(!currentUser || !currentChat || !msgId) return;
+  const existing = (chats[currentChat] || []).find(m => m.id === msgId);
+  if(!existing || existing.sender !== currentUser.id){ showToast("You can only delete your own message for everyone.","danger"); return; }
   try{
     await updateDoc(doc(db, "chats", currentChat, "messages", msgId), {
       deletedForEveryone: true, text: "", mediaUrl: "", fileName: ""
@@ -7345,11 +7412,11 @@ function openChatOptions(){
   const btns = [];
   if(meta?.type === "group"){
     btns.push({ label: "Group Info", action: () => openGroupInfo() });
-    btns.push({ label: "Delete Chat History", danger: true, action: () => deleteCurrentChat() });
+    btns.push({ label: "Delete all messages", danger: true, action: () => deleteCurrentChat() });
   } else if(meta?.type === "dm"){
     const other = getUser(meta.otherId);
     btns.push({ label: "View Profile", action: () => openPublicProfile(meta.otherId) });
-    btns.push({ label: "Delete Chat", danger: true, action: () => deleteCurrentChat() });
+    btns.push({ label: "Delete all messages", danger: true, action: () => deleteCurrentChat() });
     if(isBlockedByMe(meta.otherId)){
       btns.push({ label: "Unblock " + (other?.name || "User"), success: true, action: () => unblockUser(meta.otherId) });
     } else {
@@ -7362,10 +7429,30 @@ function openChatOptions(){
 async function deleteCurrentChat(){
   if(!currentUser || !currentChat) return;
   const cid = currentChat;
-  deletedChats.add(cid);
-  try{ await setDoc(doc(db, "deletedChats", `${currentUser.id}__${cid}`), { uid: currentUser.id, chatId: cid }); }catch(e){}
-  closeChat();
-  showToast("Chat deleted");
+  const all = (chats[cid] || []).filter(m => !deletedMessages.has(m.id));
+  if(!all.length){ showToast("This chat is already empty."); return; }
+  const ok = await showConfirmPopup({
+    type:"warn", title:"Delete all messages?",
+    text:"All messages will be removed from your view. The chat and user will stay in your chat list. The other person will still see their messages.",
+    confirmText:"Delete all", cancelText:"Cancel"
+  });
+  if(!ok) return;
+  try{
+    const ids = all.map(m => m.id);
+    // Store a per-user deletion marker; this clears only this account's chat history.
+    for(let i=0;i<ids.length;i+=40){
+      await Promise.all(ids.slice(i,i+40).map(msgId =>
+        setDoc(doc(db,"deletedMessages",`${currentUser.id}__${msgId}`),{uid:currentUser.id,msgId,chatId:cid,deletedAt:serverTimestamp()})
+      ));
+    }
+    ids.forEach(id => deletedMessages.add(id));
+    renderMessages();
+    renderChats();
+    showToast("All messages deleted. Chat is still available.","success");
+  }catch(err){
+    console.error("Delete chat history failed:",err);
+    showToast(`Could not delete all messages: ${err?.code || err?.message || "Firestore Rules"}`,"danger");
+  }
 }
 
 async function blockUser(uid){
@@ -7932,24 +8019,37 @@ function getRankedQaPosts(){
   const visible = qaPosts.filter(p => !deletedPostIds.has(p.id) && !isUserBlockedEitherWay(p.uid));
   if(feedSort === "following" && currentUser){
     const followingSet = new Set(currentUser.following || []);
-    return visible.filter(p => p.uid === currentUser.id || followingSet.has(p.uid));
+    return visible.filter(p => p.uid === currentUser.id || followingSet.has(p.uid)).sort((a,b)=>getPostTimestampMs(b)-getPostTimestampMs(a));
   }
   if(feedSort === "mine" && currentUser){
-    return visible.filter(p => p.uid === currentUser.id);
+    return visible.filter(p => p.uid === currentUser.id).sort((a,b)=>getPostTimestampMs(b)-getPostTimestampMs(a));
   }
-  if(feedSort === "latest"){
-    return [...visible].sort((a, b) => getPostTimestampMs(b) - getPostTimestampMs(a));
-  }
-  return [...visible].sort((a, b) => {
-    const score = (p) => {
-      const likes = Array.isArray(p.likes) ? p.likes.length : 0;
-      const views = getPostViews(p);
-      const ageHours = Math.max(1, (Date.now() - getPostTimestampMs(p)) / 3600000);
-      const jitter = (((p.id || "").split("").reduce((acc, ch) => acc + ch.charCodeAt(0), 0) + Math.floor(qaSessionSeed * 100)) % 7) * 0.4;
-      return ((likes * 3 + views * 0.15 + jitter) / Math.pow(ageHours + 2, 0.7));
-    };
-    return score(b) - score(a);
-  });
+  if(feedSort === "latest") return [...visible].sort((a,b)=>getPostTimestampMs(b)-getPostTimestampMs(a));
+
+  // Personalized discovery: recent activity, likes, views, comments, followed creators,
+  // and hashtags from posts the current user has liked all contribute to ranking.
+  const likedPosts = currentUser ? visible.filter(p => Array.isArray(p.likes) && p.likes.includes(currentUser.id)) : [];
+  const tagAffinity = new Map();
+  likedPosts.forEach(p => extractPostHashtags(p.text).forEach(tag => tagAffinity.set(tag,(tagAffinity.get(tag)||0)+1)));
+  const followed = new Set(currentUser?.following || []);
+  const authorAffinity = new Map();
+  likedPosts.forEach(p => authorAffinity.set(p.uid,(authorAffinity.get(p.uid)||0)+1));
+  const now = Date.now();
+  const score = p => {
+    const likes = Array.isArray(p.likes) ? p.likes.length : 0;
+    const views = getPostViews(p);
+    const comments = (allRepliesCache[p.id] || []).length;
+    const ageHours = Math.max(0,(now-getPostTimestampMs(p))/3600000);
+    const freshness = 1 / Math.pow(1 + ageHours/18, .72);
+    const engagement = Math.log1p(likes)*2.2 + Math.log1p(views)*.55 + Math.log1p(comments)*1.7;
+    const personalLike = Array.isArray(p.likes) && p.likes.includes(currentUser?.id) ? 1.28 : 1;
+    const creatorBoost = 1 + Math.min(.45,(authorAffinity.get(p.uid)||0)*.12);
+    const followBoost = followed.has(p.uid) ? 1.22 : 1;
+    const tagBoost = extractPostHashtags(p.text).reduce((sum,t)=>sum+Math.min(.35,(tagAffinity.get(t)||0)*.08),0);
+    const deterministicJitter = (((p.id||"").split("").reduce((a,c)=>a+c.charCodeAt(0),0)+Math.floor(qaSessionSeed*1000))%13)*.006;
+    return (1 + engagement) * freshness * personalLike * creatorBoost * followBoost * (1+tagBoost) + deterministicJitter;
+  };
+  return [...visible].sort((a,b)=>score(b)-score(a));
 }
 
 function renderReelsStrip3(reels){
@@ -7987,6 +8087,26 @@ function renderReelsStrip3(reels){
       </div>
     </div>
   `;
+}
+
+function extractPostHashtags(text){
+  return [...new Set((String(text || "").match(/#[\p{L}\p{N}_]{2,}/gu) || []).map(t => t.toLowerCase()))];
+}
+function renderPostTextWithHashtags(text){
+  const safe = escapeHTML(String(text || ""));
+  return safe.replace(/(#[\p{L}\p{N}_]{2,})/gu, (tag) => `<button type="button" class="hashtag-link" onclick="event.stopPropagation();searchHashtag('${tag.slice(1).toLowerCase()}')">${tag}</button>`);
+}
+function searchHashtag(tag){
+  const clean = String(tag || "").replace(/^#/,"").trim().toLowerCase();
+  if(!clean) return;
+  const input = document.getElementById("socialSearchInput");
+  if(input) input.value = "#" + clean;
+  searchSocialMedia("#" + clean);
+  const matches = getRankedQaPosts().filter(p => extractPostHashtags(p.text).includes("#"+clean));
+  if(matches.length){
+    setTimeout(() => openQaPost(matches[0].id), 70);
+    showToast(`${matches.length} post${matches.length===1?"":"s"} found for #${clean}`);
+  } else showToast(`No posts found for #${clean}`);
 }
 
 function renderQa(){
@@ -8061,7 +8181,7 @@ function renderQa(){
         </div>
 
         <div class="fb-post-body">
-          ${p.text ? `<div class="fb-post-text">${escapeHTML(p.text)}</div>` : ""}
+          ${p.text ? `<div class="fb-post-text">${renderPostTextWithHashtags(p.text)}</div>` : ""}
           ${mediaHtml}
         </div>
 
@@ -8617,7 +8737,8 @@ function searchSocialMedia(val){
   if(!q){ box.classList.remove("show"); box.innerHTML = ""; return; }
 
   const userMatches = allUsers.filter(u => !isUserBlockedEitherWay(u.id) && ((u.name || "").toLowerCase().includes(q) || (u.username || "").toLowerCase().includes(q))).slice(0, 6);
-  const postMatches = qaPosts.filter(p => !deletedPostIds.has(p.id) && !isUserBlockedEitherWay(p.uid) && (p.text || "").toLowerCase().includes(q)).slice(0, 6);
+  const tagQuery = q.startsWith("#") ? q : "";
+  const postMatches = qaPosts.filter(p => !deletedPostIds.has(p.id) && !isUserBlockedEitherWay(p.uid) && (tagQuery ? extractPostHashtags(p.text).includes(tagQuery) : (p.text || "").toLowerCase().includes(q))).sort((a,b)=>getRankedQaPosts().findIndex(x=>x.id===a.id)-getRankedQaPosts().findIndex(x=>x.id===b.id)).slice(0, 6);
 
   if(!userMatches.length && !postMatches.length){
     box.classList.add("show");
@@ -8769,6 +8890,7 @@ function updateMessageRequestBadge(){
   const pending = messageRequests.filter(r => r.status === "pending" && !isUserBlockedEitherWay(r.from));
   const badge = document.getElementById("requestBadge");
   if(badge) badge.textContent = String(pending.length);
+  renderChatRequestTray();
 }
 
 async function sendMessageRequest(targetUid){
@@ -8779,7 +8901,9 @@ async function sendMessageRequest(targetUid){
       from: currentUser.id, to: targetUid, status: "pending", created: serverTimestamp()
     });
     sentMessageRequests.push({ from: currentUser.id, to: targetUid, status: "pending" });
-    showToast("Message request sent!", "success");
+    showPage("chats");
+    renderChatRequestTray();
+    showToast("Message request sent! It will stay in Chats until they respond.", "success");
   }catch(e){ showToast("Could not send request.", "danger"); }
 }
 
@@ -9184,7 +9308,7 @@ function closePublicProfile(){
 
 /* ===== REGISTER ALL FUNCTIONS ON BRIDGE ===== */
 window.__uooGoFns = {
-  showPage, mobilePage, searchEverything, setChatFilter, setFeedSort, focusUserSearch, startNewChat, openSocialChat, openChat, closeChat,
+  showPage, mobilePage, searchEverything, setChatFilter, setFeedSort, focusUserSearch, startNewChat, openSocialChat, openChat, closeChat, onMessageClick,
   sendMessage, messageKey, onMessageInput, autoResizeTextarea, toggleRecording, toggleVoicePlayer, seekVoicePlayer, openStoryModal, closeStoryModal, createStory,
   closeStoryViewer, toggleStoryMute, saveProfile, changeProfileImage, switchAuthTab, authKey, togglePasswordVisibility, handleAuth, logoutUser,
   toggleSelectMode, exitSelectMode, selectAllMessages, deleteSelectedMessages, closeActionSheet, cancelReply,
@@ -9202,7 +9326,7 @@ window.__uooGoFns = {
   closeConfirmPopup, openEditPostModal, closeEditPostModal, saveEditedPost,
   openEditMessageModal, closeEditMessageModal, saveEditedMessage,
   openFollowListModal, closeFollowListModal,
-  openReelsViewer, closeReelsViewer, nextReel, prevReel, toggleReelMute, reelSwipeNav,
+  openReelsViewer, closeReelsViewer, nextReel, prevReel, toggleReelMute, reelSwipeNav, searchHashtag,
   openReelCommentsSheet, closeReelCommentsSheet, submitReelComment, onReelCommentFile, clearReelCommentMedia,
   playProfilePostInline, closeProfileInlinePlayer, playPublicProfilePostInline
 };
