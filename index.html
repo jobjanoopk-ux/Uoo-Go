@@ -5129,6 +5129,8 @@ let beforeUnloadHandlerRef = null;
 
 let messageRequests = [];
 let sentMessageRequests = [];
+// Prevent repeated auto-open attempts when Firestore replays an accepted request snapshot.
+let handledAcceptedRequestIds = new Set();
 let notifications = [];
 let blockedByMe = new Set();
 let blockedMe = new Set();
@@ -6126,6 +6128,7 @@ async function logoutUser(){
   groups = {};
   messageRequests = [];
   sentMessageRequests = [];
+  handledAcceptedRequestIds = new Set();
   profileViewUser = null;
   activeProfilePostId = null;
   activePublicProfilePostId = null;
@@ -6391,6 +6394,26 @@ function startRealtimeListeners(){
     snap.forEach(d => nextSent.push({ id: d.id, ...d.data() }));
     sentMessageRequests = nextSent;
     renderChatRequestTray();
+
+    // When the recipient accepts, turn the outgoing request into a usable DM
+    // for the requester too. Creating the same deterministic room ID on both
+    // sides makes the chat appear in both users' realtime chat lists.
+    const accepted = nextSent.filter(r => r.status === "accepted" && r.to && !handledAcceptedRequestIds.has(r.id));
+    accepted.forEach(r => handledAcceptedRequestIds.add(r.id));
+    accepted.forEach(async (r) => {
+      try{
+        if(isUserBlockedEitherWay(r.to)) return;
+        const cid = await ensureDmChatDoc(r.to);
+        chatMeta[cid] = { type: "dm", otherId: r.to };
+        renderChats();
+        showPage("chats");
+        await openChat(cid);
+        showToast("Request accepted. Chat is ready!", "success");
+      }catch(e){
+        console.error("Accepted request chat setup failed:", e);
+        showToast(`Request accepted, but chat could not open: ${e?.code || e?.message || "Firestore rules"}`, "danger");
+      }
+    });
   }, (err) => console.warn("SentRequests listener:", err?.code));
 
   unsubNotifications = onSnapshot(query(collection(db, "notifications"), where("to", "==", currentUser.id)), (snap) => {
@@ -6636,6 +6659,13 @@ async function openSocialChat(otherId){
   }
   const cid = dmChatId(currentUser.id, otherId);
   if(Array.isArray(chats[cid]) && chats[cid].length > 0){
+    showPage("chats");
+    await startNewChat(otherId);
+    return;
+  }
+  const sentAccepted = sentMessageRequests.find(r => r.to === otherId && r.status === "accepted");
+  const receivedAccepted = messageRequests.find(r => r.from === otherId && r.status === "accepted");
+  if(sentAccepted || receivedAccepted){
     showPage("chats");
     await startNewChat(otherId);
     return;
@@ -7354,14 +7384,34 @@ async function deleteMessageForMe(msgId){
 
 async function deleteMessageForEveryone(msgId){
   if(!currentUser || !currentChat || !msgId) return;
-  const existing = (chats[currentChat] || []).find(m => m.id === msgId);
+  const cid = currentChat;
+  const existing = (chats[cid] || []).find(m => m.id === msgId);
   if(!existing || existing.sender !== currentUser.id){ showToast("You can only delete your own message for everyone.","danger"); return; }
+  const previous = { ...existing };
+  // Update the local view immediately; the same Firestore document update
+  // then synchronizes the deletion to the other participant in realtime.
+  Object.assign(existing, {
+    deletedForEveryone: true,
+    deletedAt: Date.now(),
+    text: "", mediaUrl: "", fileName: "", replyTo: null, reactions: {}
+  });
+  renderMessages();
+  renderChats();
   try{
-    await updateDoc(doc(db, "chats", currentChat, "messages", msgId), {
-      deletedForEveryone: true, text: "", mediaUrl: "", fileName: ""
+    await updateDoc(doc(db, "chats", cid, "messages", msgId), {
+      deletedForEveryone: true,
+      deletedAt: serverTimestamp(),
+      text: "", mediaUrl: "", fileName: "", replyTo: null, reactions: {}
     });
-    showToast("Deleted for everyone");
-  }catch(e){ showToast("Could not delete message.", "danger"); }
+    showToast("Message deleted for everyone", "success");
+  }catch(e){
+    const current = (chats[cid] || []).find(m => m.id === msgId);
+    if(current) Object.assign(current, previous);
+    if(currentChat === cid) renderMessages();
+    renderChats();
+    console.error("Delete for everyone failed:", e);
+    showToast(`Could not delete for everyone: ${e?.code || e?.message || "Firestore permission error"}`, "danger");
+  }
 }
 
 function toggleSelectMode(initialId){
