@@ -3963,6 +3963,249 @@ img.qa-media {
     bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) + 12px);
   }
 }
+
+
+/* ==========================================================================
+   UOO GO — MODERN SOCIAL UI REFRESH
+   Presentation-only overrides: existing Firebase, auth and social logic stays intact.
+   ========================================================================== */
+:root{
+  --bg:#080b14;
+  --panel:#101625;
+  --panel2:#182238;
+  --border:rgba(151,170,207,.15);
+  --text:#f4f7ff;
+  --muted:#94a1b8;
+  --accent:#8b83ff;
+  --accent2:#42d9d0;
+  --blue:#58a6ff;
+  --nav-h:76px;
+}
+html,body{background:var(--bg)}
+body{
+  background:
+    radial-gradient(ellipse at 12% -8%,rgba(139,131,255,.13),transparent 36%),
+    radial-gradient(ellipse at 92% 0%,rgba(66,217,208,.09),transparent 32%),
+    var(--bg);
+  letter-spacing:-.01em;
+}
+button{transition:background .18s ease,color .18s ease,border-color .18s ease,transform .18s ease,box-shadow .18s ease}
+button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
+  outline:2px solid var(--accent2);outline-offset:3px
+}
+.app{background:transparent}
+.sidebar{
+  width:250px;padding:24px 16px 18px;
+  background:rgba(13,18,31,.88);
+  border-right:1px solid var(--border);
+  backdrop-filter:blur(22px);
+}
+.brand{padding:0 10px 24px}
+.logo{font-size:20px;letter-spacing:-.045em}
+.logo-mark{
+  border-radius:14px;
+  background:linear-gradient(140deg,#9a8dff,#46d9d0);
+  box-shadow:0 8px 28px rgba(139,131,255,.22)
+}
+.sidebar-user-chip{
+  padding:11px 12px;border-radius:17px;
+  background:linear-gradient(135deg,rgba(139,131,255,.10),rgba(66,217,208,.05));
+  border-color:var(--border)
+}
+.nav{gap:7px;padding:2px 0}
+.nav-btn{
+  padding:12px 14px;border-radius:13px;font-size:13.5px;
+  color:#9ba8bf
+}
+.nav-btn:hover{background:rgba(255,255,255,.055);color:#fff}
+.nav-btn.active{
+  color:#fff;
+  background:linear-gradient(100deg,rgba(139,131,255,.20),rgba(66,217,208,.07));
+  box-shadow:inset 3px 0 var(--accent),0 6px 20px rgba(0,0,0,.12)
+}
+.sidebar-footer{border-color:var(--border)}
+.sidebar-logout-btn{border-radius:13px}
+.main{min-width:0}
+.page{background:transparent}
+.section-head{
+  padding:20px 26px;
+  background:rgba(13,18,31,.78);
+  border-bottom:1px solid var(--border);
+  backdrop-filter:blur(18px)
+}
+.section-title,.chat-title{font-weight:850;letter-spacing:-.045em}
+.add-btn,.auth-submit,.new-chat-btn,.send-btn{
+  background:linear-gradient(135deg,#9a8dff,#4edbd0);
+  color:#080d18;
+  box-shadow:0 8px 24px rgba(139,131,255,.19)
+}
+.add-btn{border-radius:13px}
+.add-btn:hover,.auth-submit:hover,.send-btn:hover,.new-chat-btn:hover{filter:brightness(1.08);transform:translateY(-1px)}
+.chat-list{background:rgba(13,18,31,.78);border-color:var(--border)}
+.chat-head{padding:22px 18px 14px}
+.chat-title{font-size:25px}
+.search-box,.auth-field input,.chat-input,.filter-pill{
+  background:rgba(255,255,255,.045);border-color:var(--border)
+}
+.search-box{border-radius:14px;height:46px}
+.filter-pill{border-radius:999px;padding:7px 13px}
+.filter-pill.active{
+  color:#d8d5ff;background:rgba(139,131,255,.16);
+  border-color:rgba(139,131,255,.42)
+}
+.chat-item{padding:12px;border-radius:15px}
+.chat-item:hover,.chat-item.selected{background:rgba(255,255,255,.055)}
+.avatar{background:linear-gradient(135deg,#a99cff,#52dcd2);color:#09111b}
+.chat-window{
+  background:
+    radial-gradient(ellipse at 90% 0%,rgba(139,131,255,.075),transparent 35%),
+    #090e19
+}
+.chat-header{background:rgba(13,18,31,.88);border-color:var(--border)}
+.message{border-color:rgba(151,170,207,.13);background:#192338;border-radius:18px}
+.message-row.me .message{
+  background:linear-gradient(135deg,#3b3478,#174b55);
+  border-color:rgba(139,131,255,.3)
+}
+.chat-input-area{background:rgba(13,18,31,.94);border-color:var(--border)}
+.chat-input{border-radius:18px;background:#182238}
+.tool-btn:hover,.icon-btn:hover{background:rgba(139,131,255,.13);color:#c4beff}
+.icon-btn{border-color:var(--border);border-radius:12px}
+.stories{padding:22px 26px 32px;gap:16px}
+.story-card{
+  border-radius:20px;border-color:var(--border);
+  box-shadow:0 12px 32px rgba(0,0,0,.17)
+}
+.story-card:hover{transform:translateY(-3px);box-shadow:0 18px 38px rgba(0,0,0,.25)}
+.story-bg{background:linear-gradient(145deg,#292451,#12454a)}
+.profile-page{padding:28px}
+.social-profile{
+  border-radius:24px;border-color:var(--border);
+  background:rgba(16,22,37,.92);box-shadow:0 24px 70px rgba(0,0,0,.24)
+}
+.profile-banner{
+  background:
+    radial-gradient(circle at 18% 35%,rgba(139,131,255,.45),transparent 42%),
+    radial-gradient(circle at 82% 18%,rgba(66,217,208,.34),transparent 42%),
+    linear-gradient(120deg,#171b36,#102b35)
+}
+.profile-stats{gap:10px}
+.stat-card{
+  border:1px solid var(--border);border-radius:15px;
+  background:rgba(255,255,255,.035);transition:.18s ease
+}
+.stat-card:hover{background:rgba(139,131,255,.09);transform:translateY(-2px)}
+.profile-edit-btn,.profile-pill-btn,.profile-icon-btn,.profile-notif-btn,.profile-request-btn{
+  border-radius:12px
+}
+.profile-grid-head{border-color:var(--border)}
+.profile-grid-head button.active{color:#c5c0ff;border-color:var(--accent)}
+.profile-post-tile{border-radius:12px;overflow:hidden}
+.fb-post{
+  background:rgba(16,22,37,.94);border:1px solid var(--border);
+  border-radius:20px;box-shadow:0 10px 30px rgba(0,0,0,.12);
+  margin-bottom:16px
+}
+.fb-post-actions button{border-radius:11px}
+.fb-post-actions button:hover{background:rgba(139,131,255,.10)}
+.qa-scroll{scrollbar-gutter:stable}
+.qa-feed{max-width:760px;margin-left:auto;margin-right:auto}
+.social-toolbar{backdrop-filter:blur(16px)}
+.social-search-wrap,.social-search-input{border-radius:14px}
+.auth-box{
+  border-radius:25px;background:rgba(16,22,37,.96);
+  border-color:var(--border);box-shadow:0 28px 90px rgba(0,0,0,.48)
+}
+.auth-tab.active{background:linear-gradient(135deg,#9a8dff,#4edbd0);color:#09111b}
+.auth-field input{border-radius:13px}
+.modal-box,.action-sheet-box,.confirm-box{
+  border:1px solid var(--border);border-radius:22px;
+  background:#111a2b;box-shadow:0 28px 90px rgba(0,0,0,.55)
+}
+.toast{border:1px solid var(--border);border-radius:14px;backdrop-filter:blur(16px)}
+/* A calmer, floating mobile dock with clear tap targets and safe-area support. */
+.mobile-nav{display:none}
+@media(max-width:800px){
+  :root{--nav-h:78px}
+  .sidebar{display:none}
+  .main{width:100%;height:100%;overflow:hidden}
+  .mobile-nav{
+    position:fixed;left:12px;right:12px;bottom:max(9px,env(safe-area-inset-bottom));
+    width:auto;max-width:560px;margin:0 auto;
+    height:66px;padding:5px 7px;
+    display:flex;align-items:center;justify-content:space-around;gap:4px;
+    border:1px solid rgba(164,177,211,.19);
+    border-radius:21px;
+    background:rgba(17,24,41,.91);
+    backdrop-filter:blur(24px) saturate(1.35);
+    -webkit-backdrop-filter:blur(24px) saturate(1.35);
+    box-shadow:0 14px 44px rgba(0,0,0,.42);
+    z-index:100
+  }
+  .mobile-nav button{
+    flex:1;min-width:0;height:54px;padding:5px 2px;
+    border-radius:15px;gap:4px;
+    color:#8f9bb2;font-size:10px;font-weight:700;
+    letter-spacing:.01em
+  }
+  .mobile-nav button svg{width:21px;height:21px;stroke-width:1.9}
+  .mobile-nav button.active{
+    color:#d5d0ff;
+    background:linear-gradient(145deg,rgba(139,131,255,.20),rgba(66,217,208,.09));
+    box-shadow:inset 0 0 0 1px rgba(139,131,255,.18)
+  }
+  .mobile-nav button.mobile-logout-tab{display:none}
+  .mobile-nav button .nav-badge{top:1px;right:calc(50% - 19px)}
+  .page{
+    height:calc(100% - 88px);
+    padding-bottom:8px
+  }
+  .chat-page{height:100%}
+  .chat-list{height:calc(100% - 88px)}
+  .chat-window{bottom:88px}
+  body.chat-open .mobile-nav{display:none}
+  body.chat-open .chat-window{bottom:0}
+  .section-head{padding:15px 16px}
+  .section-title{font-size:21px}
+  .stories{padding:15px 14px 24px;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:12px}
+  .story-card{height:205px;border-radius:17px}
+  .profile-page{padding:12px 10px 28px}
+  .social-profile{border-radius:19px}
+  .qa-scroll{padding:10px 12px 26px}
+  .fb-post{border-radius:17px}
+  .chat-head{padding:17px 14px 12px}
+  .chat-item{padding:10px;border-radius:14px}
+  .chat-header{min-height:60px}
+  .chat-input-area{padding-bottom:max(10px,env(safe-area-inset-bottom))}
+}
+@media(min-width:801px){
+  .mobile-nav{display:none!important}
+  .page{height:100%}
+  .qa-scroll{padding-left:clamp(18px,3vw,42px);padding-right:clamp(18px,3vw,42px)}
+  .section-head{padding-left:clamp(22px,3vw,38px);padding-right:clamp(22px,3vw,38px)}
+}
+@media(max-width:380px){
+  .mobile-nav{left:8px;right:8px;height:62px}
+  .mobile-nav button{font-size:9px}
+  .mobile-nav button svg{width:19px;height:19px}
+  .stories{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(prefers-reduced-motion:reduce){
+  *,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
+}
+
+
+/* ===== STORY GROUPS + PRESS-TO-PAUSE POLISH ===== */
+.story-card-ring{position:absolute;top:10px;left:10px;width:43px;height:43px;padding:3px;border-radius:50%;background:conic-gradient(#ffb34d,#ff4d91,#9b6cff,#ffb34d);z-index:3;box-shadow:0 2px 12px #0008}
+.story-card-dp{width:100%;height:100%;border:2px solid #101521;border-radius:50%;overflow:hidden;background:#111}
+.story-card-dp .avatar{width:100%;height:100%;min-width:0;font-size:13px;border:0}
+.story-card-dp .avatar img{width:100%;height:100%;object-fit:cover}
+.story-count-badge{position:absolute;top:12px;right:10px;background:#080d16d9;color:#fff;border:1px solid #ffffff30;border-radius:999px;padding:4px 7px;font-size:10px;font-weight:800;z-index:3}
+.story-card-footer{padding:12px 10px 10px 12px}
+.story-card-footer .name{font-size:13px}
+.story-view.is-paused .story-progress{opacity:.45}
+.story-view.is-paused:after{content:'Ⅱ  PAUSED';position:absolute;z-index:12;left:50%;top:50%;transform:translate(-50%,-50%);padding:9px 15px;border-radius:999px;background:#000b;color:#fff;font-size:12px;font-weight:800;letter-spacing:.08em;pointer-events:none}
+
 </style>
 </head>
 
@@ -5328,6 +5571,22 @@ function getActiveReelPost(){
   return reelsState.list[reelsState.index] || null;
 }
 
+function renderReelActionRail(reel){
+  const bottom = document.getElementById("reelsBottomOverlay");
+  if(!bottom || !reel) return;
+  const rail = bottom.querySelector(".reels-side-rail");
+  if(!rail) return;
+  const liked = Array.isArray(reel.likes) && reel.likes.includes(currentUser?.id);
+  const saved = Array.isArray(currentUser?.savedPosts) && currentUser.savedPosts.includes(reel.id);
+  const likesCount = Array.isArray(reel.likes) ? reel.likes.length : 0;
+  const commentsCount = (allRepliesCache[reel.id] || []).filter(r => !isUserBlockedEitherWay(r.uid)).length;
+  rail.innerHTML = `
+    <button class="reels-rail-btn ${liked ? "liked" : ""}" onclick="toggleQaLike('${escapeHTML(reel.id)}')"><div class="reels-rail-icon">${liked ? "♥" : "♡"}</div><span>${formatCompactCount(likesCount)}</span></button>
+    <button class="reels-rail-btn" onclick="openReelCommentsSheet()"><div class="reels-rail-icon">💬</div><span id="reelRailCommentsCount">${formatCompactCount(commentsCount)}</span></button>
+    <button class="reels-rail-btn ${saved ? "saved" : ""}" onclick="toggleSavePost('${escapeHTML(reel.id)}')"><div class="reels-rail-icon">${saved ? "★" : "☆"}</div><span>${saved ? "Saved" : "Save"}</span></button>
+    <button class="reels-rail-btn" onclick="sharePost('${escapeHTML(reel.id)}')"><div class="reels-rail-icon">↗</div><span>Share</span></button>`;
+}
+
 function renderCurrentReel(){
   const list = reelsState.list;
   const reel = list[reelsState.index];
@@ -5394,7 +5653,7 @@ function renderCurrentReel(){
         ${reel.text ? `<div class="reels-caption-text">${escapeHTML(reel.text)}</div>` : ""}
       </div>
       <div class="reels-side-rail">
-        <button class="reels-rail-btn ${liked ? "liked" : ""}" onclick="toggleQaLike('${escapeHTML(reel.id)}');renderCurrentReel();">
+        <button class="reels-rail-btn ${liked ? "liked" : ""}" onclick="toggleQaLike('${escapeHTML(reel.id)}')">
           <div class="reels-rail-icon">${liked ? "♥" : "♡"}</div>
           <span>${formatCompactCount(likesCount)}</span>
         </button>
@@ -5402,7 +5661,7 @@ function renderCurrentReel(){
           <div class="reels-rail-icon">💬</div>
           <span id="reelRailCommentsCount">${formatCompactCount(commentsCount)}</span>
         </button>
-        <button class="reels-rail-btn ${saved ? "saved" : ""}" onclick="toggleSavePost('${escapeHTML(reel.id)}');renderCurrentReel();">
+        <button class="reels-rail-btn ${saved ? "saved" : ""}" onclick="toggleSavePost('${escapeHTML(reel.id)}')">
           <div class="reels-rail-icon">${saved ? "★" : "☆"}</div>
           <span>${saved ? "Saved" : "Save"}</span>
         </button>
@@ -5983,6 +6242,16 @@ function startRealtimeListeners(){
     });
     nextPosts.sort((a, b) => getPostTimestampMs(b) - getPostTimestampMs(a));
     qaPosts = nextPosts;
+    // Keep an already-open reels queue in sync with Firestore snapshots even while
+    // the user is browsing another page; never wait for a full page reload.
+    if(reelsState.list?.length){
+      const freshById = new Map(nextPosts.map(post => [post.id, post]));
+      reelsState.list = reelsState.list.map(oldPost => freshById.get(oldPost.id) || oldPost);
+      const activeReel = getActiveReelPost();
+      if(activeReel && document.getElementById("reelsViewerModal")?.classList.contains("show")){
+        renderReelActionRail(activeReel);
+      }
+    }
     renderQa();
     updateDailyLimitUI();
     if(currentUser && (profileViewUser?.id === currentUser.id || document.getElementById("profilePage")?.classList.contains("active"))){
@@ -7106,41 +7375,49 @@ function getVisibleStories(){
   return stories.filter(s => !isUserBlockedEitherWay(s.uid) && isMutualFriend(s.uid));
 }
 
+function getStoryTimestampMs(story){
+  return story?.created?.toMillis?.() || (typeof story?.created === "number" ? story.created : 0);
+}
+function getGroupedVisibleStories(){
+  const groups = new Map();
+  getVisibleStories().forEach(story => {
+    if(!groups.has(story.uid)) groups.set(story.uid, []);
+    groups.get(story.uid).push(story);
+  });
+  return [...groups.entries()].map(([uid, items]) => ({
+    uid,
+    list: items.sort((a,b) => getStoryTimestampMs(a)-getStoryTimestampMs(b)),
+    latest: Math.max(...items.map(getStoryTimestampMs))
+  })).sort((a,b) => b.latest-a.latest);
+}
 function renderStories(){
   const box = document.getElementById("stories");
   if(!box) return;
   if(!currentUser){ box.innerHTML = ""; return; }
-
-  const visible = getVisibleStories();
-  if(!visible.length){
+  const groups = getGroupedVisibleStories();
+  if(!groups.length){
     box.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--muted);padding:40px 20px;font-size:13.5px;">No stories from mutual followers yet. Follow each other to see stories!</div>`;
     return;
   }
-
-  box.innerHTML = visible.map(s => {
-    const isMine = s.uid === currentUser.id;
-    const u = isMine ? currentUser : (getUser(s.uid) || { name: "User", username: "user" });
-    const viewersCount = (storyViewers[s.id] || []).length;
-    const safeImg = getSafeUrl(s.image);
-    const isVid = s.mediaType === "video" || /\.(mp4|mov|webm|m4v|ogg)(\?|$)/i.test(safeImg);
-    let bgContent = "";
-    if(safeImg){
-      bgContent = isVid
-        ? `<video src="${escapeHTML(safeImg)}" muted playsinline preload="metadata"></video>`
-        : `<img src="${escapeHTML(safeImg)}" alt="">`;
-    } else {
-      bgContent = `<div style="padding:14px;font-size:14px;font-weight:700;color:#fff;max-height:150px;overflow:hidden;">${escapeHTML(truncate(s.text || "", 90))}</div>`;
-    }
-    return `
-      <div class="story-card" onclick="viewStoryFromCard('${escapeHTML(s.id)}')">
-        ${isMine ? `<div class="story-eye-badge" onclick="event.stopPropagation();openStoryViewersList('${escapeHTML(s.id)}')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>${viewersCount}</div>` : ""}
-        <div class="story-bg">${bgContent}</div>
-        <div class="story-card-footer">
-          ${avatarHTML(u)}
-          <span class="name">${escapeHTML(isMine ? currentUser.name : (u.name || "User"))}</span>
-        </div>
-      </div>
-    `;
+  box.innerHTML = groups.map(group => {
+    const items = group.list;
+    const latest = items[items.length-1];
+    const isMine = group.uid === currentUser.id;
+    const u = isMine ? currentUser : (getUser(group.uid) || { name: "User", username: "user" });
+    const viewersCount = items.reduce((n, item) => n + (storyViewers[item.id] || []).length, 0);
+    const safeImg = getSafeUrl(latest.image);
+    const isVid = latest.mediaType === "video" || /\.(mp4|mov|webm|m4v|ogg)(\?|$)/i.test(safeImg);
+    let bgContent = safeImg ? (isVid
+      ? `<video src="${escapeHTML(safeImg)}" muted playsinline preload="metadata"></video>`
+      : `<img src="${escapeHTML(safeImg)}" alt="">`)
+      : `<div style="padding:14px;font-size:14px;font-weight:700;color:#fff;max-height:150px;overflow:hidden;">${escapeHTML(truncate(latest.text || "",90))}</div>`;
+    const dp = avatarHTML(u);
+    return `<div class="story-card" onclick="viewStoryFromCard('${escapeHTML(latest.id)}')">
+      <div class="story-bg">${bgContent}</div>
+      <div class="story-card-ring"><div class="story-card-dp">${dp}</div></div>
+      ${isMine ? `<div class="story-eye-badge" onclick="event.stopPropagation();openStoryViewersList('${escapeHTML(latest.id)}')">◉ ${viewersCount}</div>` : `<div class="story-count-badge">${items.length} ${items.length===1?'Story':'Stories'}</div>`}
+      <div class="story-card-footer"><span class="name">${escapeHTML(isMine ? currentUser.name : (u.name || "User"))}</span></div>
+    </div>`;
   }).join("");
 }
 
@@ -7205,7 +7482,10 @@ async function createStory(){
 }
 
 function viewStoryFromCard(storyId){
-  const list = getVisibleStories();
+  const all = getVisibleStories();
+  const selected = all.find(s => s.id === storyId);
+  if(!selected) return;
+  const list = all.filter(s => s.uid === selected.uid).sort((a,b) => getStoryTimestampMs(a)-getStoryTimestampMs(b));
   const idx = Math.max(0, list.findIndex(s => s.id === storyId));
   openStoryViewer(list, idx);
 }
@@ -7225,6 +7505,7 @@ function closeStoryViewer(){
     storyViewerState.videoEl = null;
   }
   document.getElementById("storyViewer")?.classList.remove("show");
+  storyViewerState.paused = false;
 }
 
 function clearStoryTimer(){
@@ -7302,13 +7583,36 @@ function showStoryAtIndex(idx){
 
   updateStoryFooter();
 
-  const start = Date.now();
-  const dur = STORY_DURATION;
+  storyViewerState.duration = STORY_DURATION;
+  storyViewerState.remaining = STORY_DURATION;
+  storyViewerState.paused = false;
+  resumeStoryPlayback();
+}
+
+function pauseStoryPlayback(){
+  if(storyViewerState.paused) return;
+  storyViewerState.paused = true;
+  if(storyViewerState.timer){
+    storyViewerState.remaining = Math.max(0, storyViewerState.remaining - (Date.now() - storyViewerState.startTime));
+    clearInterval(storyViewerState.timer);
+    storyViewerState.timer = null;
+  }
+  if(storyViewerState.videoEl && !storyViewerState.videoEl.paused) storyViewerState.videoEl.pause();
+}
+function resumeStoryPlayback(){
+  if(!storyViewerState.list.length || !document.getElementById("storyViewer")?.classList.contains("show")) return;
+  if(!storyViewerState.paused && storyViewerState.timer) return;
+  storyViewerState.paused = false;
+  if(storyViewerState.videoEl?.paused) storyViewerState.videoEl.play().catch(()=>{});
+  storyViewerState.startTime = Date.now();
+  const bar = document.getElementById("storyProgressBar");
+  const elapsedBeforePause = storyViewerState.duration - storyViewerState.remaining;
   storyViewerState.timer = setInterval(() => {
-    const elapsed = Date.now() - start;
-    const pct = Math.min(100, (elapsed / dur) * 100);
+    if(storyViewerState.paused) return;
+    const elapsed = elapsedBeforePause + (Date.now() - storyViewerState.startTime);
+    const pct = Math.min(100, (elapsed / storyViewerState.duration) * 100);
     if(bar) bar.style.width = pct + "%";
-    if(elapsed >= dur) nextStory();
+    if(elapsed >= storyViewerState.duration){ clearStoryTimer(); nextStory(); }
   }, 80);
 }
 
@@ -7780,8 +8084,11 @@ async function toggleQaLike(postId){
   if(adding) arr.push(currentUser.id);
   else arr.splice(idx, 1);
   post.likes = arr;
+  const reelPost = reelsState.list.find(x => x.id === postId);
+  if(reelPost && reelPost !== post) reelPost.likes = arr;
   renderQa();
   renderProfile();
+  if(reelPost || getActiveReelPost()?.id === postId) renderReelActionRail(reelPost || getActiveReelPost());
   try{
     await updateDoc(doc(db, "qa", postId), { likes: adding ? arrayUnion(currentUser.id) : arrayRemove(currentUser.id) });
     if(adding && post.uid !== currentUser.id){
@@ -7808,6 +8115,7 @@ async function toggleSavePost(postId){
   currentUser.savedPosts = saved;
   renderQa();
   renderProfile();
+  if(getActiveReelPost()?.id === postId) renderReelActionRail(getActiveReelPost());
   try{
     await updateDoc(doc(db, "users", currentUser.id), {
       savedPosts: adding ? arrayUnion(postId) : arrayRemove(postId)
@@ -7844,7 +8152,10 @@ function subscribeQaReplies(postId){
     list.sort((a, b) => (a.created?.toMillis?.() || 0) - (b.created?.toMillis?.() || 0));
     allRepliesCache[postId] = list;
     if(openComments.has(postId)) renderQa();
-    if(reelsState.commentsOpen && getActiveReelPost()?.id === postId) renderReelCommentsDrawer();
+    if(getActiveReelPost()?.id === postId){
+      if(reelsState.commentsOpen) renderReelCommentsDrawer();
+      renderReelActionRail(getActiveReelPost());
+    }
   }, (err) => console.warn("Replies listener:", err?.code));
 }
 
@@ -8581,6 +8892,37 @@ function closePublicProfile(){
   activePublicProfilePostId = null;
   document.getElementById("publicProfileModal")?.classList.remove("show");
 }
+
+/* Long-press anywhere on the story media to pause; release to resume. */
+(function bindStoryPressToPause(){
+  const viewer = document.getElementById("storyView");
+  if(!viewer || viewer.dataset.pauseBound) return;
+  viewer.dataset.pauseBound = "1";
+  let holdTimer = null;
+  let longPressed = false;
+  viewer.addEventListener("pointerdown", (e) => {
+    if(e.target.closest("button,.story-view-footer")) return;
+    longPressed = false;
+    holdTimer = setTimeout(() => {
+      longPressed = true;
+      viewer.classList.add("is-paused");
+      pauseStoryPlayback();
+    }, 280);
+  });
+  const release = () => {
+    if(holdTimer){ clearTimeout(holdTimer); holdTimer = null; }
+    if(storyViewerState.paused){
+      viewer.classList.remove("is-paused");
+      resumeStoryPlayback();
+    }
+  };
+  viewer.addEventListener("pointerup", release);
+  viewer.addEventListener("pointercancel", release);
+  viewer.addEventListener("pointerleave", release);
+  viewer.addEventListener("click", (e) => {
+    if(longPressed){ e.preventDefault(); e.stopPropagation(); longPressed = false; }
+  }, true);
+})();
 
 /* ===== REGISTER ALL FUNCTIONS ON BRIDGE ===== */
 window.__uooGoFns = {
