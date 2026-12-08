@@ -1461,18 +1461,25 @@ img, video {
   left: 8px;
   right: 8px;
   height: 3px;
-  background: rgba(255, 255, 255, 0.25);
-  border-radius: 2px;
+  display: flex;
+  gap: 3px;
   z-index: 5;
-  overflow: hidden;
 }
-.story-progress-bar {
+.story-progress-segment {
+  flex: 1;
+  min-width: 0;
   height: 100%;
-  background: #fff;
-  width: 0%;
-  transition: width 0.1s linear;
-  border-radius: 2px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: rgba(255,255,255,.30);
 }
+.story-progress-segment-fill {
+  height: 100%;
+  width: 0%;
+  background: #fff;
+  border-radius: 3px;
+}
+.story-progress-segment.done .story-progress-segment-fill { width: 100%; }
 .story-view-header {
   position: absolute;
   top: 20px;
@@ -4601,7 +4608,6 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
 <div class="reels-viewer-modal" id="reelsViewerModal">
   <div class="reels-stage" id="reelsStage">
     <div class="reels-top-bar">
-      <div class="reels-counter-pill" id="reelsCounter">1 / 1</div>
       <div class="reels-top-actions">
         <button class="reels-circle-btn" id="reelsMuteBtn" onclick="toggleReelMute()" title="Mute / Unmute" aria-label="Mute / Unmute">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
@@ -4671,7 +4677,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
 <!-- STORY VIEWER MODAL -->
 <div class="modal" id="storyViewer">
   <div class="story-view" id="storyView">
-    <div class="story-progress"><div class="story-progress-bar" id="storyProgressBar"></div></div>
+    <div class="story-progress" id="storyProgress"></div>
     <div class="story-view-header">
       <div class="avatar" id="storyViewAvatar">A</div>
       <div class="info">
@@ -5544,9 +5550,26 @@ function toggleReelMute(){
   }
 }
 
+function syncReelQueue(){
+  // Refresh the queue so reels uploaded while the viewer is open are included.
+  const latest = getAllFeedReels();
+  const currentId = reelsState.list[reelsState.index]?.id;
+  if(latest.length){
+    reelsState.list = latest;
+    const found = latest.findIndex(r => r.id === currentId);
+    if(found >= 0) reelsState.index = found;
+    else reelsState.index = Math.min(reelsState.index, latest.length - 1);
+  }
+}
+
 function nextReel(){
+  syncReelQueue();
   if(!reelsState.list.length) return;
-  reelsState.index = (reelsState.index + 1) % reelsState.list.length;
+  if(reelsState.index >= reelsState.list.length - 1){
+    showToast("You have watched all available reels.");
+    return;
+  }
+  reelsState.index += 1;
   reelsState.replyTo = null;
   clearReelCommentMedia();
   renderCurrentReel();
@@ -5554,8 +5577,8 @@ function nextReel(){
 }
 
 function prevReel(){
-  if(!reelsState.list.length) return;
-  reelsState.index = (reelsState.index - 1 + reelsState.list.length) % reelsState.list.length;
+  if(!reelsState.list.length || reelsState.index <= 0) return;
+  reelsState.index -= 1;
   reelsState.replyTo = null;
   clearReelCommentMedia();
   renderCurrentReel();
@@ -5594,9 +5617,6 @@ function renderCurrentReel(){
 
   subscribeQaReplies(reel.id);
   incrementPostView(reel.id);
-
-  const counterEl = document.getElementById("reelsCounter");
-  if(counterEl) counterEl.textContent = `${reelsState.index + 1} / ${list.length}`;
 
   updateReelMuteButtonUI();
 
@@ -7526,14 +7546,16 @@ function showStoryAtIndex(idx){
   const tm = document.getElementById("storyViewTime");
   const content = document.getElementById("storyViewContent");
   const muteBtn = document.getElementById("storyMuteBtn");
-  const bar = document.getElementById("storyProgressBar");
+  const progress = document.getElementById("storyProgress");
+  if(progress){
+    progress.innerHTML = list.map((_, i) => `<div class="story-progress-segment ${i < idx ? "done" : ""}" data-story-segment="${i}"><div class="story-progress-segment-fill" id="storyProgressFill${i}"></div></div>`).join("");
+  }
 
   const safeUImg = getSafeUrl(u.image);
   if(av) av.innerHTML = safeUImg ? `<img src="${escapeHTML(safeUImg)}" alt="">` : escapeHTML(getInitial(u));
   if(nm) nm.textContent = isMine ? currentUser.name : (u.name || "User");
   const ms = s.created?.toMillis?.() || (typeof s.created === "number" ? s.created : Date.now());
   if(tm) tm.textContent = timeAgo(ms);
-  if(bar) bar.style.width = "0%";
   if(content) content.innerHTML = "";
   if(muteBtn) muteBtn.style.display = "none";
   storyViewerState.videoEl = null;
@@ -7605,7 +7627,7 @@ function resumeStoryPlayback(){
   storyViewerState.paused = false;
   if(storyViewerState.videoEl?.paused) storyViewerState.videoEl.play().catch(()=>{});
   storyViewerState.startTime = Date.now();
-  const bar = document.getElementById("storyProgressBar");
+  const bar = document.getElementById(`storyProgressFill${storyViewerState.index}`);
   const elapsedBeforePause = storyViewerState.duration - storyViewerState.remaining;
   storyViewerState.timer = setInterval(() => {
     if(storyViewerState.paused) return;
@@ -7726,7 +7748,7 @@ function getRankedQaPosts(){
 
 function renderReelsStrip3(reels){
   if(!Array.isArray(reels) || reels.length === 0) return "";
-  const shown = reels.slice(0, 6);
+  const shown = reels.slice(0, 3);
   return `
     <div class="reels-section-box">
       <div class="reels-section-head">
@@ -7734,7 +7756,7 @@ function renderReelsStrip3(reels){
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" style="color:var(--accent)"><polygon points="5 3 19 12 5 21 5 3"/></svg>
           Reels
         </div>
-        <span class="reels-section-pill">${reels.length} ${reels.length === 1 ? "Reel" : "Reels"} • Tap to watch</span>
+        <span class="reels-section-pill">${shown.length} ${shown.length === 1 ? "Reel" : "Reels"} • Tap to watch</span>
       </div>
       <div class="reels-grid-3">
         ${shown.map(r => {
@@ -7773,10 +7795,8 @@ function renderQa(){
     return;
   }
 
-  let html = renderReelsStrip3(reels);
-
-  const postsToRender = nonReelPosts.length > 0 ? nonReelPosts : ranked;
-  html += postsToRender.map(p => {
+  const postsToRender = nonReelPosts;
+  const postCards = postsToRender.map(p => {
     const mine = p.uid === currentUser?.id;
     const u = mine ? currentUser : (getUser(p.uid) || { name: "User", username: "user" });
     const liked = Array.isArray(p.likes) && p.likes.includes(currentUser?.id);
@@ -7886,7 +7906,26 @@ function renderQa(){
         </div>
       </article>
     `;
-  }).join("");
+  });
+
+  let html = "";
+  let reelOffset = 0;
+  if(reels.length){
+    html += renderReelsStrip3(reels.slice(reelOffset, reelOffset + 3));
+    reelOffset += 3;
+  }
+  postCards.forEach((card, index) => {
+    html += card;
+    if((index + 1) % 6 === 0 && reelOffset < reels.length){
+      html += renderReelsStrip3(reels.slice(reelOffset, reelOffset + 3));
+      reelOffset += 3;
+    }
+  });
+  // If fewer than six posts remain, still show every remaining uploaded reel.
+  while(reelOffset < reels.length){
+    html += renderReelsStrip3(reels.slice(reelOffset, reelOffset + 3));
+    reelOffset += 3;
+  }
 
   feed.innerHTML = html;
 }
