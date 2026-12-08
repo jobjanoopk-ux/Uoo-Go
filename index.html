@@ -1156,6 +1156,19 @@ img, video {
   flex: none;
   color: var(--accent);
 }
+
+/* ===== WHATSAPP-STYLE VOICE NOTE PLAYER ===== */
+.voice-player{display:flex;align-items:center;gap:11px;width:min(310px,72vw);min-width:210px;padding:7px 2px}
+.voice-play-btn{width:39px;height:39px;min-width:39px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(135deg,var(--accent),var(--accent2));color:#061017}
+.voice-play-btn svg{width:19px;height:19px;fill:currentColor}
+.voice-wave-wrap{flex:1;min-width:0}
+.voice-wave{height:35px;position:relative;display:flex;align-items:center;cursor:pointer;overflow:hidden;touch-action:pan-y}
+.voice-wave-bars{position:relative;z-index:1;width:100%;height:100%;display:flex;align-items:center;justify-content:space-between;gap:2px;pointer-events:none}
+.voice-wave-bars i{display:block;flex:1;min-width:2px;max-width:4px;border-radius:5px;background:#8fa0b8;opacity:.9}
+.voice-wave-progress{position:absolute;z-index:2;left:0;top:0;bottom:0;width:0;background:rgba(110,242,194,.20);border-right:2px solid var(--accent);pointer-events:none}
+.voice-time-row{display:flex;justify-content:space-between;gap:8px;margin-top:3px;color:var(--muted);font-size:10px;font-variant-numeric:tabular-nums}
+.voice-audio{display:none!important}
+
 .msg-file .fname {
   font-size: 13px;
   font-weight: 600;
@@ -4457,7 +4470,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
             </button>
             <input type="file" id="imageInput" accept="image/*,video/*" hidden onchange="sendMedia(this, 'media')">
-            <input type="file" id="docInput" hidden onchange="sendMedia(this, 'doc')">
+            <input type="file" id="docInput" accept="*/*" hidden onchange="sendMedia(this, 'doc')">
             <textarea id="messageInput" class="message-input" rows="1" placeholder="Write a message..." onkeydown="messageKey(event)" oninput="onMessageInput(this)"></textarea>
             <button class="tool-btn" id="micBtn" onclick="toggleRecording()" title="Voice message" aria-label="Voice message">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5M8 22h8"/></svg>
@@ -4858,7 +4871,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
 (function(){
   const names = [
     "showPage","mobilePage","searchEverything","setChatFilter","setFeedSort","focusUserSearch","startNewChat","openSocialChat","openChat","closeChat",
-    "sendMessage","messageKey","onMessageInput","autoResizeTextarea","toggleRecording","openStoryModal","closeStoryModal","createStory",
+    "sendMessage","messageKey","onMessageInput","autoResizeTextarea","toggleRecording","toggleVoicePlayer","seekVoicePlayer","openStoryModal","closeStoryModal","createStory",
     "closeStoryViewer","toggleStoryMute","saveProfile","changeProfileImage","switchAuthTab","authKey","togglePasswordVisibility","handleAuth","logoutUser",
     "toggleSelectMode","exitSelectMode","selectAllMessages","deleteSelectedMessages","closeActionSheet","cancelReply",
     "openLightbox","closeLightbox","nextStory","prevStory","sendMedia","openGroupModal","closeGroupModal",
@@ -4992,20 +5005,23 @@ window.addEventListener("DOMContentLoaded", () => {
   setTimeout(() => finishGlobalLoader("Loaded"), 300);
 });
 
-function uploadToCloudinaryWithProgress(file, onProgress){
+function uploadToCloudinaryWithProgress(file, onProgress, forceRaw = false){
   return new Promise((resolve, reject) => {
     try{
       if(!file) return reject(new Error("No file selected. Select a photo or video first."));
       const mime = String(file.type || "").toLowerCase();
       const isVideo = mime.startsWith("video/");
       const isAudio = mime.startsWith("audio/");
-      if(!mime || (!mime.startsWith("image/") && !isVideo && !isAudio)){
-        return reject(new Error("Unsupported file type. Please select an image, video, or audio file."));
+      const isImage = mime.startsWith("image/");
+      // Documents (PDF, DOCX, ZIP, etc.) must use Cloudinary's raw endpoint.
+      const isRaw = !!forceRaw || (!isImage && !isVideo && !isAudio);
+      if(!mime && !forceRaw){
+        return reject(new Error("File type could not be detected. Please choose the file again."));
       }
       const fd = new FormData();
       fd.append("file", file);
       fd.append("upload_preset", CLOUDINARY_UPLOAD_PRESET);
-      const resourceType = (isVideo || isAudio) ? "video" : "image";
+      const resourceType = isRaw ? "raw" : ((isVideo || isAudio) ? "video" : "image");
       const url = `https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/${resourceType}/upload`;
       const xhr = new XMLHttpRequest();
       xhr.open("POST", url, true);
@@ -6201,6 +6217,11 @@ function startRealtimeListeners(){
   if(unsubPreviewQa){ try{ unsubPreviewQa(); }catch(e){} unsubPreviewQa = null; }
   if(!currentUser) return;
 
+  // Start direct-message subscriptions independently of the Groups listener.
+  // Previously this was only called from the Groups snapshot callback, so a
+  // Groups permission/query failure meant sent messages were saved but never rendered.
+  startAllChatsListener();
+
   unsubUsers = onSnapshot(collection(db, "users"), (snap) => {
     if(!currentUser) return;
     const nextUsers = [];
@@ -6370,6 +6391,52 @@ function startRealtimeListeners(){
   }, (err) => console.warn("BlocksMe listener:", err?.code));
 }
 
+function messageTimestampMs(m){
+  const v = m?.created;
+  if(v?.toMillis) return v.toMillis();
+  if(v instanceof Date) return v.getTime();
+  if(typeof v === "number") return v;
+  if(typeof v === "string") return Date.parse(v) || 0;
+  return 0;
+}
+
+function subscribeChatMessages(cid){
+  if(!currentUser || !cid || allChatListeners.has(cid)) return;
+  const q = query(collection(db, "chats", cid, "messages"));
+  const unsub = onSnapshot(q, (msgSnap) => {
+    if(!currentUser) return;
+    const list = [];
+    msgSnap.forEach(d => list.push({ id: d.id, ...d.data() }));
+    list.sort((a, b) => messageTimestampMs(a) - messageTimestampMs(b));
+    chats[cid] = list;
+    if(deletedChats.has(cid)){
+      const lastMsg = list[list.length - 1];
+      if(lastMsg && lastMsg.sender !== currentUser.id){
+        deletedChats.delete(cid);
+        deleteDoc(doc(db, "deletedChats", `${currentUser.id}__${cid}`)).catch(() => {});
+      }
+    }
+    renderChats();
+    if(currentChat === cid){ markMessagesSeen(cid); renderMessages(); }
+  }, (err) => {
+    console.error("Chat messages listener failed:", cid, err);
+    if(currentChat === cid) showToast(`Chat messages blocked: ${err?.code || err?.message || "Check Firestore Rules"}`, "danger");
+  });
+  allChatListeners.set(cid, unsub);
+}
+
+async function persistChatMessage(cid, payload){
+  const ref = await addDoc(collection(db, "chats", cid, "messages"), payload);
+  const localMessage = { ...payload, id: ref.id, created: new Date() };
+  const currentList = chats[cid] || [];
+  if(!currentList.some(m => m.id === ref.id)) currentList.push(localMessage);
+  currentList.sort((a, b) => messageTimestampMs(a) - messageTimestampMs(b));
+  chats[cid] = currentList;
+  renderChats();
+  if(currentChat === cid) renderMessages();
+  return ref;
+}
+
 function startAllChatsListener(){
   if(!currentUser) return;
   if(unsubAllChats){ try{ unsubAllChats(); }catch(e){} }
@@ -6387,7 +6454,8 @@ function startAllChatsListener(){
         const unsub = onSnapshot(q, (msgSnap) => {
           const list = [];
           msgSnap.forEach(d => list.push({ id: d.id, ...d.data() }));
-          list.sort((a, b) => (a.created?.toMillis?.() || 0) - (b.created?.toMillis?.() || 0));
+          const messageMs = m => m?.created?.toMillis?.() || (m?.created instanceof Date ? m.created.getTime() : (typeof m?.created === "number" ? m.created : (typeof m?.created === "string" ? (Date.parse(m.created) || 0) : 0)));
+          list.sort((a, b) => messageMs(a) - messageMs(b));
           chats[cid] = list;
           if(currentUser && deletedChats.has(cid)){
             const lastMsg = list[list.length - 1];
@@ -6398,7 +6466,10 @@ function startAllChatsListener(){
           }
           renderChats();
           if(currentChat === cid){ markMessagesSeen(cid); renderMessages(); }
-        }, (err) => console.warn("Chat msg listener:", err?.code));
+        }, (err) => {
+          console.error("Direct chat messages listener failed:", err);
+          if(currentChat === cid) showToast(`Messages could not load: ${err?.code || err?.message || "Firestore rules"}`, "danger");
+        });
         allChatListeners.set(cid, unsub);
       }
     });
@@ -6411,19 +6482,26 @@ function startAllChatsListener(){
         const unsub = onSnapshot(q, (msgSnap) => {
           const list = [];
           msgSnap.forEach(d => list.push({ id: d.id, ...d.data() }));
-          list.sort((a, b) => (a.created?.toMillis?.() || 0) - (b.created?.toMillis?.() || 0));
+          const messageMs = m => m?.created?.toMillis?.() || (m?.created instanceof Date ? m.created.getTime() : (typeof m?.created === "number" ? m.created : (typeof m?.created === "string" ? (Date.parse(m.created) || 0) : 0)));
+          list.sort((a, b) => messageMs(a) - messageMs(b));
           chats[cid] = list;
           renderChats();
           if(currentChat === cid){ markMessagesSeen(cid); renderMessages(); }
-        }, (err) => console.warn("Group msg listener:", err?.code));
+        }, (err) => {
+          console.error("Group chat messages listener failed:", err);
+          if(currentChat === cid) showToast(`Group messages could not load: ${err?.code || err?.message || "Firestore rules"}`, "danger");
+        });
         allChatListeners.set(cid, unsub);
       }
     }
     for(const [cid, unsub] of allChatListeners.entries()){
-      if(!still.has(cid)){ try{ unsub(); }catch(e){} allChatListeners.delete(cid); delete chats[cid]; }
+      if(!still.has(cid) && cid !== currentChat){ try{ unsub(); }catch(e){} allChatListeners.delete(cid); delete chats[cid]; }
     }
     renderChats();
-  }, (err) => console.warn("AllChats listener:", err?.code));
+  }, (err) => {
+    console.error("AllChats parent listener failed:", err);
+    if(currentChat) showToast(`Chat list permission error: ${err?.code || err?.message || "Firestore Rules"}`, "danger");
+  });
 }
 
 /* ===== NAVIGATION ===== */
@@ -6601,7 +6679,7 @@ function renderChats(filterQ=""){
     const previewText = typing ? "typing..." : getPreviewText(last);
     if(filterQ && !name.toLowerCase().includes(filterQ) && !previewText.toLowerCase().includes(filterQ)) continue;
 
-    const ms = last?.created?.toMillis?.() || 0;
+    const ms = messageTimestampMs(last);
     rows.push({ cid, meta, name, avatarHtml, typing, previewText, unread, ms });
   }
 
@@ -6637,6 +6715,7 @@ async function openChat(cid){
     return;
   }
   currentChat = cid;
+  subscribeChatMessages(cid);
   replyTo = null;
   document.getElementById("replyPreview")?.classList.remove("show");
   exitSelectMode();
@@ -6660,6 +6739,7 @@ async function openChat(cid){
 }
 
 function closeChat(){
+  document.querySelectorAll("audio.voice-audio").forEach(audio => { audio.pause(); audio.currentTime = 0; });
   currentChat = null;
   replyTo = null;
   document.getElementById("replyPreview")?.classList.remove("show");
@@ -6794,7 +6874,8 @@ async function updateStreakOnSend(otherId){
 
 async function sendMessage(){
   if(!currentUser || !currentChat) return;
-  const meta = chatMeta[currentChat];
+  const targetChatId = currentChat;
+  const meta = chatMeta[targetChatId];
   if(meta?.type === "dm" && isUserBlockedEitherWay(meta.otherId)){
     showToast("Cannot send message in a blocked chat.", "danger");
     return;
@@ -6802,44 +6883,30 @@ async function sendMessage(){
   const inp = document.getElementById("messageInput");
   const text = (inp?.value || "").trim();
   if(!text) return;
-  const sendBtn = document.querySelector("#messageInput")?.closest(".chat-composer")?.querySelector(".send-btn")
-    || document.querySelector(".send-btn");
+  const sendBtn = document.querySelector(".send-btn");
   if(sendBtn) sendBtn.disabled = true;
-
   const msgPayload = {
-    sender: currentUser.id,
-    text,
-    type: "text",
-    time: timeNow(),
-    seenBy: [currentUser.id],
-    reactions: {},
-    created: serverTimestamp()
+    sender: currentUser.id, text, type: "text", time: timeNow(),
+    seenBy: [currentUser.id], reactions: {}, created: serverTimestamp()
   };
-  if(replyTo){
-    msgPayload.replyTo = {
-      id: replyTo.id,
-      senderName: replyTo.senderName,
-      text: truncate(replyTo.text, 70)
-    };
-  }
-
+  if(replyTo) msgPayload.replyTo = { id: replyTo.id, senderName: replyTo.senderName, text: truncate(replyTo.text, 70) };
   try{
     if(meta?.type === "dm") await ensureDmChatDoc(meta.otherId);
     else if(meta?.type === "group"){
       const group = groups[meta.groupId];
       if(!group || !(group.members || []).includes(currentUser.id)) throw new Error("You are not a member of this group.");
     } else throw new Error("Chat room is not ready. Reopen the chat and try again.");
-
-    await addDoc(collection(db, "chats", currentChat, "messages"), msgPayload);
-    if(meta?.type === "dm") await updateStreakOnSend(meta.otherId);
-    if(inp){ inp.value = ""; inp.style.height = "auto"; }
+    subscribeChatMessages(targetChatId);
+    await persistChatMessage(targetChatId, msgPayload);
+    if(inp && currentChat === targetChatId && inp.value.trim() === text){ inp.value = ""; inp.style.height = "auto"; }
     cancelReply();
     clearTimeout(typingTimeoutId);
     setDoc(doc(db, "users", currentUser.id), { typingIn: "" }, { merge: true }).catch(() => {});
+    if(meta?.type === "dm") await updateStreakOnSend(meta.otherId);
     showToast("Message sent", "success");
   }catch(err){
     console.error("Send message failed:", err);
-    showToast(`Message not sent: ${err?.code || err?.message || "Check Firestore rules"}`, "danger");
+    showToast(`Message not sent: ${err?.code || err?.message || "Check Firestore Rules"}`, "danger");
   }finally{
     if(sendBtn) sendBtn.disabled = false;
   }
@@ -6848,82 +6915,81 @@ async function sendMessage(){
 async function sendMedia(input, kind){
   const f = input?.files?.[0];
   if(!f || !currentUser || !currentChat) return;
-  const meta = chatMeta[currentChat];
+  const targetChatId = currentChat;
+  const meta = chatMeta[targetChatId];
   if(meta?.type === "dm" && isUserBlockedEitherWay(meta.otherId)){
-    showToast("Cannot send media in a blocked chat.", "danger");
-    input.value = "";
-    return;
+    showToast("Cannot send media in a blocked chat.", "danger"); input.value = ""; return;
   }
   const mime = String(f.type || "").toLowerCase();
   const isVid = mime.startsWith("video/");
   const isImg = mime.startsWith("image/");
-
+  if(kind !== "doc" && !isVid && !isImg){ showToast("Choose a photo or video for this button. Use Attach for documents.", "danger"); input.value = ""; return; }
   if(isVid){
     try{ await validateVideoMax20s(f); }
     catch(err){ showToast(err.message, "danger"); input.value = ""; return; }
   }
-
-  startSimulatedLoader(isVid ? "Uploading video..." : "Uploading file...", 10);
+  startSimulatedLoader(isVid ? "Uploading video..." : (kind === "doc" ? "Uploading document..." : "Uploading photo..."), 10);
   showUploadProgress("Uploading...", 10);
   try{
-    const url = await uploadToCloudinaryWithProgress(f, (pct) => showUploadProgress("Uploading...", pct));
-    const msgType = kind === "doc" ? "doc" : (isVid ? "video" : (isImg ? "image" : "doc"));
+    const url = await uploadToCloudinaryWithProgress(f, pct => showUploadProgress("Uploading...", pct), kind === "doc");
+    const msgType = kind === "doc" ? "doc" : (isVid ? "video" : "image");
     const payload = {
-      sender: currentUser.id,
-      text: "",
-      type: msgType,
-      mediaUrl: url,
-      fileName: f.name || "file",
-      time: timeNow(),
-      seenBy: [currentUser.id],
-      reactions: {},
-      created: serverTimestamp()
+      sender: currentUser.id, text: "", type: msgType, mediaUrl: url,
+      fileName: f.name || "file", time: timeNow(), seenBy: [currentUser.id],
+      reactions: {}, created: serverTimestamp()
     };
-    if(replyTo){
-      payload.replyTo = { id: replyTo.id, senderName: replyTo.senderName, text: truncate(replyTo.text, 70) };
-    }
-    cancelReply();
+    if(replyTo) payload.replyTo = { id: replyTo.id, senderName: replyTo.senderName, text: truncate(replyTo.text, 70) };
     if(meta?.type === "dm") await ensureDmChatDoc(meta.otherId);
     else if(meta?.type === "group"){
       const group = groups[meta.groupId];
       if(!group || !(group.members || []).includes(currentUser.id)) throw new Error("You are not a member of this group.");
-    }
-    await addDoc(collection(db, "chats", currentChat, "messages"), payload);
+    } else throw new Error("Chat room is not ready. Reopen the chat and try again.");
+    subscribeChatMessages(targetChatId);
+    await persistChatMessage(targetChatId, payload);
     if(meta?.type === "dm") await updateStreakOnSend(meta.otherId);
+    cancelReply();
     finishGlobalLoader("Sent");
     showUploadProgress("", null);
-    showToast("Sent!", "success");
+    showToast("Attachment sent", "success");
   }catch(err){
-    hideGlobalLoaderImmediately();
-    showUploadProgress("", null);
+    hideGlobalLoaderImmediately(); showUploadProgress("", null);
     console.error("Media send error:", err);
-    showToast(err?.message || "Upload failed.", "danger");
-  } finally {
-    input.value = "";
-  }
+    showToast(err?.message || "Upload failed. Check Cloudinary preset and Firestore Rules.", "danger");
+  }finally{ input.value = ""; }
 }
 
 /* ===== VOICE RECORDING ===== */
 async function toggleRecording(){
   if(!currentUser || !currentChat) return;
-  const meta = chatMeta[currentChat];
+  const targetChatId = currentChat;
+  const meta = chatMeta[targetChatId];
   if(meta?.type === "dm" && isUserBlockedEitherWay(meta.otherId)){
-    showToast("Cannot record in a blocked chat.", "danger");
-    return;
+    showToast("Cannot record in a blocked chat.", "danger"); return;
   }
   const btn = document.getElementById("micBtn");
   if(!isRecording){
-    if(!navigator.mediaDevices?.getUserMedia){ showToast("Microphone not supported.", "danger"); return; }
+    if(!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined"){
+      showToast("Voice recording is not supported in this browser. Use HTTPS or a supported browser.", "danger"); return;
+    }
     try{
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      audioChunks = [];
-      mediaRecorder = new MediaRecorder(stream);
-      mediaRecorder.ondataavailable = (e) => { if(e.data && e.data.size > 0) audioChunks.push(e.data); };
-      mediaRecorder.onstop = async () => {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 }
+      });
+      const recordingChunks = [];
+      audioChunks = recordingChunks;
+      const candidates = ["audio/webm;codecs=opus", "audio/ogg;codecs=opus", "audio/mp4"];
+      const mimeType = candidates.find(t => MediaRecorder.isTypeSupported?.(t));
+      const recorder = new MediaRecorder(stream, mimeType ? { mimeType, audioBitsPerSecond: 64000 } : undefined);
+      mediaRecorder = recorder;
+      recorder.ondataavailable = e => { if(e.data && e.data.size) recordingChunks.push(e.data); };
+      recorder.onerror = e => { console.error("MediaRecorder error:", e.error || e); showToast("Voice recording failed.", "danger"); };
+      recorder.onstop = async () => {
         try{ stream.getTracks().forEach(t => t.stop()); }catch(e){}
-        const blob = new Blob(audioChunks, { type: mediaRecorder.mimeType || "audio/webm" });
-        if(blob.size < 200) return;
-        const file = new File([blob], "voice-note.webm", { type: blob.type });
+        const actualType = recorder.mimeType || recordingChunks.find(c => c.type)?.type || "audio/webm";
+        const blob = new Blob(recordingChunks, { type: actualType });
+        if(blob.size < 200){ showToast("Voice note is empty. Record again.", "warning"); return; }
+        const ext = actualType.includes("ogg") ? "ogg" : (actualType.includes("mp4") ? "m4a" : "webm");
+        const file = new File([blob], `uoo-voice-${Date.now()}.${ext}`, { type: actualType });
         startSimulatedLoader("Uploading voice message...", 15);
         showUploadProgress("Uploading voice...", 15);
         try{
@@ -6931,32 +6997,35 @@ async function toggleRecording(){
           else if(meta?.type === "group"){
             const group = groups[meta.groupId];
             if(!group || !(group.members || []).includes(currentUser.id)) throw new Error("You are not a member of this group.");
-          }
-          const url = await uploadToCloudinaryWithProgress(file, (pct) => showUploadProgress("Uploading voice...", pct));
-          await addDoc(collection(db, "chats", currentChat, "messages"), {
-            sender: currentUser.id, text: "", type: "audio", mediaUrl: url,
-            time: timeNow(), seenBy: [currentUser.id], reactions: {}, created: serverTimestamp()
-          });
+          } else throw new Error("Chat room is not ready. Reopen the chat and try again.");
+          const url = await uploadToCloudinaryWithProgress(file, pct => showUploadProgress("Uploading voice...", pct));
+          const payload = { sender: currentUser.id, text: "", type: "audio", mediaUrl: url,
+            fileName: file.name, time: timeNow(), seenBy: [currentUser.id], reactions: {}, created: serverTimestamp() };
+          subscribeChatMessages(targetChatId);
+          await persistChatMessage(targetChatId, payload);
           if(meta?.type === "dm") await updateStreakOnSend(meta.otherId);
-          finishGlobalLoader("Voice sent");
-          showUploadProgress("", null);
+          finishGlobalLoader("Voice sent"); showUploadProgress("", null);
+          showToast("Voice message sent", "success");
         }catch(err){
-          hideGlobalLoaderImmediately();
-          showUploadProgress("", null);
-          showToast("Voice upload failed.", "danger");
+          hideGlobalLoaderImmediately(); showUploadProgress("", null);
+          console.error("Voice upload failed:", err);
+          showToast(`Voice not sent: ${err?.code || err?.message || "Check Cloudinary and Firestore Rules"}`, "danger");
         }
       };
-      mediaRecorder.start();
+      recorder.start(250);
       isRecording = true;
       btn?.classList.add("recording");
-      showToast("Recording voice... Tap mic again to send.");
+      if(btn) btn.title = "Stop and send voice message";
+      showToast("Recording... Tap the mic again to send.");
     }catch(err){
-      showToast("Microphone permission denied.", "danger");
+      console.error("Microphone start failed:", err);
+      showToast(err?.name === "NotAllowedError" ? "Microphone permission denied. Allow microphone access in browser settings." : `Could not start microphone: ${err?.message || "Check microphone"}`, "danger");
     }
   } else {
     isRecording = false;
     btn?.classList.remove("recording");
-    try{ mediaRecorder?.stop(); }catch(e){}
+    if(btn) btn.title = "Voice message";
+    try{ mediaRecorder?.stop(); }catch(e){ console.error(e); }
   }
 }
 
@@ -6979,7 +7048,7 @@ function renderMessages(){
   let lastDate = "";
 
   list.forEach(m => {
-    const ms = m.created?.toMillis?.() || Date.now();
+    const ms = messageTimestampMs(m) || Date.now();
     const dObj = new Date(ms);
     const dk = dateKey(dObj);
     if(dk !== lastDate){
@@ -7012,7 +7081,16 @@ function renderMessages(){
       } else if(m.type === "video" && safeMediaUrl){
         bodyHtml += `<video class="msg-video" src="${escapeHTML(safeMediaUrl)}" controls playsinline preload="metadata" onclick="event.stopPropagation()"></video>`;
       } else if(m.type === "audio" && safeMediaUrl){
-        bodyHtml += `<audio src="${escapeHTML(safeMediaUrl)}" controls style="max-width:240px;height:36px;" onclick="event.stopPropagation()"></audio>`;
+        const waveHeights = [30,48,66,42,78,54,36,70,88,46,60,34,74,52,90,40,62,80,44,68,32,56,84,46,72,38,60,92,48,66,34,76,52,86,42,64,30,72,50,82];
+        const waveBars = waveHeights.map(h => `<i style="height:${h}%"></i>`).join("");
+        bodyHtml += `<div class="voice-player" onclick="event.stopPropagation()">
+          <button class="voice-play-btn" type="button" aria-label="Play voice message" onclick="toggleVoicePlayer(this)"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></button>
+          <div class="voice-wave-wrap">
+            <div class="voice-wave" onclick="seekVoicePlayer(event,this)"><span class="voice-wave-progress"></span><div class="voice-wave-bars">${waveBars}</div></div>
+            <div class="voice-time-row"><span class="voice-current">0:00</span><span class="voice-total">--:--</span></div>
+          </div>
+          <audio class="voice-audio" src="${escapeHTML(safeMediaUrl)}" preload="metadata" controlsList="nodownload noplaybackrate" disablepictureinpicture oncontextmenu="return false"></audio>
+        </div>`;
       } else if(m.type === "doc" && safeMediaUrl){
         bodyHtml += `<a class="msg-file" href="${escapeHTML(safeMediaUrl)}" target="_blank" rel="noopener" download="${escapeHTML(m.fileName || "file")}" onclick="event.stopPropagation()"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg><span class="fname">${escapeHTML(m.fileName || "Document")}</span></a>`;
       }
@@ -7058,7 +7136,65 @@ function renderMessages(){
   });
 
   box.innerHTML = html;
+  box.querySelectorAll("audio.voice-audio").forEach(audio => {
+    audio.addEventListener("loadedmetadata", () => updateVoicePlayer(audio));
+    audio.addEventListener("timeupdate", () => updateVoicePlayer(audio));
+    audio.addEventListener("play", () => updateVoicePlayer(audio));
+    audio.addEventListener("pause", () => updateVoicePlayer(audio));
+    audio.addEventListener("ended", () => { audio.currentTime = 0; updateVoicePlayer(audio); });
+    audio.addEventListener("error", () => console.warn("Voice media could not load:", audio.currentSrc));
+    updateVoicePlayer(audio);
+  });
   box.scrollTop = box.scrollHeight;
+}
+
+function formatVoiceTime(seconds){
+  if(!Number.isFinite(seconds) || seconds < 0) return "0:00";
+  const s = Math.floor(seconds);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+function updateVoicePlayer(audio){
+  const player = audio?.closest(".voice-player");
+  if(!player) return;
+  const duration = Number.isFinite(audio.duration) ? audio.duration : 0;
+  const current = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
+  const fill = player.querySelector(".voice-wave-progress");
+  if(fill) fill.style.width = `${duration ? (current / duration) * 100 : 0}%`;
+  const currentEl = player.querySelector(".voice-current");
+  const totalEl = player.querySelector(".voice-total");
+  if(currentEl) currentEl.textContent = formatVoiceTime(current);
+  if(totalEl) totalEl.textContent = formatVoiceTime(duration);
+  const btn = player.querySelector(".voice-play-btn");
+  if(btn) btn.innerHTML = audio.paused
+    ? '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>'
+    : '<svg viewBox="0 0 24 24"><path d="M7 5h4v14H7zM15 5h4v14h-4z"/></svg>';
+}
+
+function toggleVoicePlayer(button){
+  const player = button?.closest(".voice-player");
+  const audio = player?.querySelector("audio.voice-audio");
+  if(!audio) return;
+  document.querySelectorAll("audio.voice-audio").forEach(other => {
+    if(other !== audio){ other.pause(); updateVoicePlayer(other); }
+  });
+  if(audio.paused){
+    audio.play().then(() => updateVoicePlayer(audio)).catch(err => {
+      console.error("Voice playback failed:", err);
+      showToast("Could not play this voice note. Check the media URL or browser audio support.", "danger");
+    });
+  } else audio.pause();
+  updateVoicePlayer(audio);
+}
+
+function seekVoicePlayer(event, track){
+  const player = track?.closest(".voice-player");
+  const audio = player?.querySelector("audio.voice-audio");
+  if(!audio || !Number.isFinite(audio.duration) || !audio.duration) return;
+  const rect = track.getBoundingClientRect();
+  const ratio = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
+  audio.currentTime = ratio * audio.duration;
+  updateVoicePlayer(audio);
 }
 
 function onMessageClick(e, msgId){
@@ -7457,8 +7593,11 @@ async function deleteGroup(gid){
 /* ===== STORIES (OWN STORIES + FOLLOWED ACCOUNTS) ===== */
 function getVisibleStories(){
   if(!currentUser) return [];
-  const following = Array.isArray(currentUser.following) ? currentUser.following : [];
-  return stories.filter(s => !isUserBlockedEitherWay(s.uid) && (s.uid === currentUser.id || following.includes(s.uid)));
+  // Stories are visible to every signed-in account (public story feed), except
+  // accounts blocked in either direction. The old following-only filter hid a
+  // perfectly published story from a second test account that did not follow
+  // the publisher, making upload appear successful while the story was absent.
+  return stories.filter(s => s.uid && !isUserBlockedEitherWay(s.uid));
 }
 
 function getStoryTimestampMs(story){
@@ -9046,7 +9185,7 @@ function closePublicProfile(){
 /* ===== REGISTER ALL FUNCTIONS ON BRIDGE ===== */
 window.__uooGoFns = {
   showPage, mobilePage, searchEverything, setChatFilter, setFeedSort, focusUserSearch, startNewChat, openSocialChat, openChat, closeChat,
-  sendMessage, messageKey, onMessageInput, autoResizeTextarea, toggleRecording, openStoryModal, closeStoryModal, createStory,
+  sendMessage, messageKey, onMessageInput, autoResizeTextarea, toggleRecording, toggleVoicePlayer, seekVoicePlayer, openStoryModal, closeStoryModal, createStory,
   closeStoryViewer, toggleStoryMute, saveProfile, changeProfileImage, switchAuthTab, authKey, togglePasswordVisibility, handleAuth, logoutUser,
   toggleSelectMode, exitSelectMode, selectAllMessages, deleteSelectedMessages, closeActionSheet, cancelReply,
   openLightbox, closeLightbox, nextStory, prevStory, sendMedia, openGroupModal, closeGroupModal,
