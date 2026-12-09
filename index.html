@@ -4500,7 +4500,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
             <button onclick="cancelReply()" aria-label="Cancel reply">✕</button>
           </div>
           <div class="chat-input" id="chatInputBar">
-            <button class="tool-btn" onclick="document.getElementById('imageInput').click()" title="Photo or Video (up to 20s)" aria-label="Photo or Video">
+            <button class="tool-btn" onclick="document.getElementById('imageInput').click()" title="Photo or Video (any duration)" aria-label="Photo or Video">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
             </button>
             <button class="tool-btn" onclick="document.getElementById('docInput').click()" title="Document" aria-label="Document">
@@ -4571,6 +4571,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
           </div>
         </div>
 
+        <div class="uoo-profile-studio-entry"><button type="button" onclick="showPage('studio')"><span>▥</span><span><b>Creator Studio</b><small>Views, likes and audience analytics</small></span><span class="uoo-profile-studio-arrow">›</span></button></div>
         <div class="profile-stats">
           <div class="stat-card" onclick="toggleProfileTab('posts')">
             <b id="profilePostsCount">0</b>
@@ -4648,6 +4649,10 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
     Profile
     <span class="nav-badge" id="mobileNotifBadge" style="display:none">0</span>
   </button>
+  <button onclick="mobilePage('studio',this)" aria-label="Creator Studio">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 14h3v3H7zM14 7h3v10h-3z"/></svg>
+    Studio
+  </button>
   <button class="mobile-logout-tab" onclick="logoutUser()" title="Logout" aria-label="Logout">
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5M21 12H9"/></svg>
     Logout
@@ -4715,7 +4720,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
     <div class="modal-head"><h2>Add Story</h2><button class="close-btn" onclick="closeStoryModal()">×</button></div>
     <textarea id="storyText" placeholder="Write your story..."></textarea>
     <input type="file" id="storyImage" accept="image/*,video/*">
-    <div class="media-note">Videos up to <strong>20 seconds</strong> are allowed. Stories are visible to people who follow you.</div>
+    <div class="media-note">Longer videos are supported. Stories are visible to people who follow you.</div>
     <div class="story-upload-progress" id="storyUploadProgress">
       <div class="story-upload-label" id="storyUploadLabel">Uploading… 0%</div>
       <div class="story-upload-track"><div id="storyUploadBar"></div></div>
@@ -4761,7 +4766,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
     <textarea id="qaInput" rows="4" placeholder="What's on your mind?"></textarea>
     <div id="qaImgPreviewBox"></div>
     <div class="fb-composer-tools">
-      <span>Photo or Reel video (up to 20s)</span>
+      <span>Photo or Reel video (any duration)</span>
       <button onclick="document.getElementById('qaImageInput').click()" title="Photo or Video" aria-label="Photo or Video">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
       </button>
@@ -4971,7 +4976,7 @@ const db = getFirestore(app);
 const CLOUDINARY_CLOUD_NAME = "cqorvh7w";
 const CLOUDINARY_UPLOAD_PRESET = "UOO GO";
 
-const MAX_VIDEO_SECONDS = 20;
+const MAX_VIDEO_SECONDS = Number.POSITIVE_INFINITY; // No fixed duration cap for uploads
 const MAX_DAILY_POSTS = 5;
 
 /* ===== CODE-DRAWN SOUND SVG ICONS ===== */
@@ -5404,11 +5409,9 @@ function getVideoDuration(file){
 }
 
 async function validateVideoMax20s(file){
-  const dur = await getVideoDuration(file);
-  if(dur > MAX_VIDEO_SECONDS + 0.05){
-    throw new Error(`Video must not be longer than ${MAX_VIDEO_SECONDS} seconds (this video is ${dur.toFixed(1)}s).`);
-  }
-  return dur;
+  // Kept under the old function name so existing upload flows remain intact.
+  // Videos longer than 20 seconds are now accepted; only unreadable files are rejected.
+  return await getVideoDuration(file);
 }
 
 function isMutualFriend(uid){
@@ -5591,6 +5594,7 @@ function updateReelMuteButtonUI(){
 }
 
 function openReelsViewer(startPostId){
+  reelsState.uooSearchMode = false;
   const list = getAllFeedReels();
   if(!list.length){ showToast("No reels available right now."); return; }
   const idx = Math.max(0, list.findIndex(r => r.id === startPostId));
@@ -9512,11 +9516,18 @@ function uooEnsureExtraPages(){
     page.innerHTML = `<div class="section-head"><button class="uoo-back-btn" onclick="uooCloseSearch()">← Back</button><div><b>Search results</b><div id="uooSearchHeading" class="uoo-muted"></div></div></div><div id="uooSearchResults" class="uoo-search-grid"></div>`;
     main.appendChild(page);
   }
+  if(!document.getElementById("uooPostDetailPage")){
+    const page = document.createElement("section");
+    page.className = "page uoo-extra-page";
+    page.id = "uooPostDetailPage";
+    page.innerHTML = `<div class="section-head"><button class="uoo-back-btn" onclick="uooClosePostDetail()">← Back to search</button><div><b>Post</b><div class="uoo-muted">Post details and comments</div></div></div><div id="uooPostDetailContent" class="uoo-post-detail-content"></div>`;
+    main.appendChild(page);
+  }
   if(!document.getElementById("studioPage")){
     const page = document.createElement("section");
     page.className = "page uoo-extra-page";
     page.id = "studioPage";
-    page.innerHTML = `<div class="section-head"><div><div class="section-title">Creator Studio</div><div class="uoo-muted">Your content performance</div></div><button class="add-btn" onclick="uooRefreshStudio()">Refresh</button></div><div class="uoo-studio-wrap"><div class="uoo-studio-grid" id="uooStudioStats"></div><div class="uoo-studio-panel"><h3>Content performance</h3><div id="uooStudioContent"></div></div><div class="uoo-studio-panel uoo-monetization"><h3>Monetization</h3><span class="uoo-coming">Coming Soon</span><p>Creator monetization tools are being prepared.</p></div></div>`;
+    page.innerHTML = `<div class="section-head"><div><div class="section-title">Creator Studio</div><div class="uoo-muted">Your content performance</div></div><button class="add-btn" onclick="uooRefreshStudio()">Refresh</button></div><div class="uoo-studio-wrap"><div class="uoo-studio-grid" id="uooStudioStats"></div><div class="uoo-studio-panel"><h3>Video views trend</h3><p class="uoo-chart-note">Views grouped by the date your videos were published.</p><div id="uooViewsChart" class="uoo-line-chart"></div></div><div class="uoo-studio-panel"><h3>Audience online times</h3><p class="uoo-chart-note">Online audience samples while Creator Studio is open. Keep Studio open to build a more useful history.</p><div id="uooAudienceChart" class="uoo-line-chart"></div><div id="uooAudienceNow" class="uoo-audience-now"></div></div><div class="uoo-studio-panel"><h3>Content performance</h3><div id="uooStudioContent"></div></div><div class="uoo-studio-panel uoo-monetization"><h3>Monetization</h3><span class="uoo-coming">Coming Soon</span><p>Creator monetization tools are being prepared.</p></div></div>`;
     main.appendChild(page);
   }
   if(!document.getElementById("uooStudioNav")){
@@ -9534,8 +9545,27 @@ function uooEnsureExtraPages(){
 function uooShowOnly(pageId){
   document.querySelectorAll(".main > .page").forEach(p=>p.classList.remove("active"));
   document.getElementById(pageId)?.classList.add("active");
-  document.querySelectorAll(".sidebar .nav-btn").forEach(b=>b.classList.toggle("active", b.id==="uooStudioNav" && pageId==="studio"));
-  document.querySelectorAll("#mobileNav button").forEach(b=>b.classList.remove("active"));
+  document.querySelectorAll(".sidebar .nav-btn").forEach(b=>b.classList.toggle("active", b.id==="uooStudioNav" && pageId==="studioPage"));
+  const mobileMap={qa:0,chats:1,stories:2,profile:3,studio:4};
+  const mobileKey=String(pageId||"").replace(/Page$/i,"").replace(/^uoo/i,"").toLowerCase();
+  document.querySelectorAll("#mobileNav button").forEach((b,i)=>b.classList.toggle("active",i===mobileMap[mobileKey]));
+}
+let uooCurrentDetailPostId = null;
+let uooSearchReelQueue = [];
+function uooShowDetailPost(postId){
+  uooEnsureExtraPages();
+  uooCurrentDetailPostId = postId;
+  if(typeof uooOriginalRenderQaForDetail === "function") uooOriginalRenderQaForDetail();
+  const source = document.getElementById("qa-post-" + postId);
+  const host = document.getElementById("uooPostDetailContent");
+  if(host) host.innerHTML = source ? "" : `<div class="uoo-no-results">This post is no longer available.</div>`;
+  if(host && source) host.appendChild(source);
+  uooShowOnly("uooPostDetailPage");
+}
+function uooClosePostDetail(){
+  uooCurrentDetailPostId = null;
+  if(typeof uooOriginalRenderQaForDetail === "function") uooOriginalRenderQaForDetail();
+  uooShowOnly("uooSearchPage");
 }
 function uooOpenSearch(query){
   const q = String(query || "").trim();
@@ -9564,26 +9594,50 @@ function uooOpenSearch(query){
   uooShowOnly("uooSearchPage");
 }
 function uooOpenSearchResult(postId,isVideo){
-  const list = getRankedQaPosts().filter(p=>{
+  const matching = getRankedQaPosts().filter(p=>{
     const q=uooActiveSearchQuery.toLowerCase(), h=`${p.title||""} ${p.text||""} ${p.hashtags||""}`.toLowerCase();
-    return q.startsWith("#") ? uooTokens(p).includes(q.slice(1)) : h.includes(q) || uooTokens(p).some(t=>t.includes(q));
+    return q.startsWith("#") ? uooTokens(p).includes(q.slice(1)) : h.includes(q) || uooTokens(p).some(t=>t.includes(q.replace(/^#/,"")));
   });
-  const selected = list.findIndex(p=>p.id===postId);
+  const selectedPost = matching.find(p=>p.id===postId) || qaPosts.find(p=>p.id===postId);
+  if(!selectedPost) return;
   if(isVideo){
-    const reels = list.filter(isVideoPost);
-    const idx = Math.max(0,reels.findIndex(p=>p.id===postId));
-    if(reels.length){
-      reelsState.list = reels; reelsState.index = idx; reelsState.commentsOpen=false;
-      document.getElementById("reelsViewerModal")?.classList.add("show");
-      renderCurrentReel();
-    } else openReelsViewer(postId);
+    reelsState.uooSearchMode = true;
+    uooSearchReelQueue = matching.filter(isVideoPost);
+    const idx = Math.max(0,uooSearchReelQueue.findIndex(p=>p.id===postId));
+    reelsState.list = uooSearchReelQueue.length ? uooSearchReelQueue : [selectedPost];
+    reelsState.index = idx;
+    reelsState.commentsOpen = false;
+    reelsState.replyTo = null;
+    document.getElementById("reelsViewerModal")?.classList.add("show");
+    renderCurrentReel();
   } else {
-    uooShowOnly("qaPage");
-    openQaPost(postId);
+    uooShowDetailPost(postId);
   }
 }
 function uooCloseSearch(){
   uooShowOnly(uooSearchReturnPage==="studio" ? "studioPage" : `${uooSearchReturnPage}Page`);
+}
+function uooMakeLineChart(targetId, points, emptyText){
+  const host=document.getElementById(targetId); if(!host) return;
+  if(!points.length){ host.innerHTML=`<div class="uoo-chart-empty">${emptyText}</div>`; return; }
+  const w=640,h=190,pad=30, vals=points.map(x=>Math.max(0,Number(x.value)||0));
+  const max=Math.max(1,...vals), min=0, span=Math.max(1,max-min);
+  const coords=points.map((x,i)=>({x:pad+(points.length===1?0:i*(w-pad*2)/(points.length-1)),y:h-pad-((Number(x.value)||0)-min)/span*(h-pad*2)}));
+  const poly=coords.map(c=>`${c.x},${c.y}`).join(" ");
+  const labels=points.map((x,i)=>i===0||i===points.length-1||i%Math.ceil(points.length/6)===0?`<text x="${coords[i].x}" y="${h-7}" text-anchor="middle">${escapeHTML(x.label)}</text>`:"").join("");
+  host.innerHTML=`<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Line chart"><defs><linearGradient id="uooChartFill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#6ef2c2" stop-opacity=".25"/><stop offset="1" stop-color="#6ef2c2" stop-opacity="0"/></linearGradient></defs><path d="M ${coords[0].x} ${h-pad} L ${poly.replaceAll(" "," L ")} L ${coords[coords.length-1].x} ${h-pad} Z" fill="url(#uooChartFill)"/><polyline points="${poly}" fill="none" stroke="#6ef2c2" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>${coords.map(c=>`<circle cx="${c.x}" cy="${c.y}" r="3.5" fill="#56c8ff"/>`).join("")}${labels}</svg><div class="uoo-chart-legend"><span>●</span> ${formatCompactCount(vals.reduce((a,b)=>a+b,0))} total recorded</div>`;
+}
+const uooAudienceSampleKey="uoo_go_studio_audience_samples_v1";
+function uooSampleAudience(){
+  const now=Date.now(), hour=new Date(now).getHours();
+  const online=allUsers.filter(u=>u.online && !isUserBlockedEitherWay(u.id)).length + (currentUser?.online?1:0);
+  let samples=[]; try{samples=JSON.parse(localStorage.getItem(uooAudienceSampleKey)||"[]");}catch(e){}
+  const bucket=Math.floor(now/300000)*300000;
+  const old=samples.find(x=>x.bucket===bucket);
+  if(old) old.value=Math.max(Number(old.value)||0,online); else samples.push({bucket,value:online,hour});
+  samples=samples.filter(x=>now-x.bucket<7*24*60*60*1000).slice(-500);
+  try{localStorage.setItem(uooAudienceSampleKey,JSON.stringify(samples));}catch(e){}
+  return {online,samples};
 }
 function uooRefreshStudio(){
   if(!currentUser){ showToast("Please login first.","danger"); return; }
@@ -9592,30 +9646,57 @@ function uooRefreshStudio(){
   const likes = mine.reduce((n,p)=>n+(Array.isArray(p.likes)?p.likes.length:0),0);
   const comments = mine.reduce((n,p)=>n+Number(p.commentsCount || (allRepliesCache[p.id]||[]).length || 0),0);
   const views = mine.reduce((n,p)=>n+getPostViews(p),0);
-  const stats = [
-    ["Posts",mine.length],["Reels",videos.length],["Views",formatCompactCount(views)],
-    ["Likes",formatCompactCount(likes)],["Comments",formatCompactCount(comments)],["Followers",(currentUser.followers||[]).length]
-  ];
+  const stats = [["Posts",mine.length],["Videos",videos.length],["Views",formatCompactCount(views)],["Likes",formatCompactCount(likes)],["Comments",formatCompactCount(comments)],["Followers",(currentUser.followers||[]).length]];
   const grid=document.getElementById("uooStudioStats");
   if(grid) grid.innerHTML=stats.map(([k,v])=>`<div class="uoo-stat"><span>${k}</span><b>${v}</b></div>`).join("");
+  const byDay={};
+  videos.forEach(p=>{const d=new Date(getPostTimestampMs(p));const key=d.toLocaleDateString(undefined,{month:"short",day:"numeric"});byDay[key]=(byDay[key]||0)+getPostViews(p);});
+  const viewPoints=Object.entries(byDay).slice(-14).map(([label,value])=>({label,value}));
+  uooMakeLineChart("uooViewsChart",viewPoints,"No video view data yet. Publish a video to start tracking views.");
+  const audience=uooSampleAudience();
+  const hourly=Array.from({length:24},(_,h)=>({label:String(h).padStart(2,"0"),value:0}));
+  audience.samples.forEach(x=>{const h=Number.isInteger(x.hour)?x.hour:new Date(x.bucket).getHours();hourly[h].value=Math.max(hourly[h].value,Number(x.value)||0);});
+  uooMakeLineChart("uooAudienceChart",hourly, "Audience samples will appear here.");
+  const nowBox=document.getElementById("uooAudienceNow");
+  if(nowBox) nowBox.innerHTML=`<b>${audience.online}</b> users online now <span>· samples are collected every 5 minutes while Studio is open</span>`;
   const content=document.getElementById("uooStudioContent");
-  if(content) content.innerHTML=mine.length ? [...mine].sort((a,b)=>getPostTimestampMs(b)-getPostTimestampMs(a)).slice(0,12).map(p=>`<div class="uoo-content-row"><span>${isVideoPost(p)?"▶ Reel":"▧ Post"} · ${escapeHTML((p.title||p.text||"Untitled").slice(0,70))}</span><b>${formatCompactCount(getPostViews(p))} views</b><small>♥ ${(p.likes||[]).length}</small></div>`).join("") : `<p class="uoo-muted">You have not published any content yet.</p>`;
+  if(content) content.innerHTML=mine.length ? [...mine].sort((a,b)=>getPostTimestampMs(b)-getPostTimestampMs(a)).slice(0,12).map(p=>`<div class="uoo-content-row"><span>${isVideoPost(p)?"▶ Video":"▧ Post"} · ${escapeHTML((p.title||p.text||"Untitled").slice(0,70))}</span><b>${formatCompactCount(getPostViews(p))} views</b><small>♥ ${(p.likes||[]).length}</small></div>`).join("") : `<p class="uoo-muted">You have not published any content yet.</p>`;
 }
+
 function uooFocusComment(postId, replyId){
+  const post=qaPosts.find(p=>p.id===postId);
+  if(post && isVideoPost(post)){
+    reelsState.uooSearchMode = false;
+    const reels=getRankedQaPosts().filter(isVideoPost);
+    const idx=Math.max(0,reels.findIndex(p=>p.id===postId));
+    reelsState.list=reels.length?reels:[post]; reelsState.index=idx; reelsState.commentsOpen=false; reelsState.replyTo=null;
+    document.getElementById("reelsViewerModal")?.classList.add("show");
+    renderCurrentReel();
+    setTimeout(()=>{
+      subscribeQaReplies(postId);
+      openReelCommentsSheet();
+      if(replyId){
+        const reply=(allRepliesCache[postId]||[]).find(r=>r.id===replyId);
+        if(reply) setReelCommentReplyTarget(replyId,reply.uid,reply.name||getUser(reply.uid)?.username||"user");
+      }
+    },260);
+    return;
+  }
   showPage("qa");
   openQaPost(postId);
   setTimeout(()=>{
     if(replyId && typeof startReplyToReply==="function"){
       const replies=allRepliesCache[postId]||[];
       const reply=replies.find(r=>r.id===replyId);
-      if(reply) startReplyToReply(postId,replyId,reply.uid,reply.name||"User");
+      if(reply) startReplyToReply(postId,replyId,reply.uid,reply.name||getUser(reply.uid)?.username||"User");
     } else {
       const input=document.getElementById("qa-reply-input-"+postId);
       input?.focus();
       document.getElementById("qa-comments-"+postId)?.scrollIntoView({behavior:"smooth",block:"center"});
     }
-  },220);
+  },260);
 }
+
 const uooOldNotificationRender = renderNotifications;
 renderNotifications = function(){
   uooOldNotificationRender();
@@ -9636,9 +9717,11 @@ renderNotifications = function(){
 const uooOldNotificationClick = handleNotificationClick;
 handleNotificationClick = async function(notifId,postId){
   const n=notifications.find(x=>x.id===notifId);
-  await uooOldNotificationClick(notifId,postId);
-  if(n && (n.type==="comment"||n.type==="reply") && postId) uooFocusComment(postId,n.replyId||null);
+  if(n && !n.read){ n.read=true; updateNotificationBadge(); try{await updateDoc(doc(db,"notifications",notifId),{read:true});}catch(e){} }
+  closeNotifications();
+  if(postId) uooFocusComment(postId,n?.replyId||null);
 };
+
 const uooOldShowPage = showPage;
 showPage = function(page,btn){
   if(page==="studio"){
@@ -9654,6 +9737,20 @@ showPage = function(page,btn){
   }
   return uooOldShowPage(page,btn);
 };
+const uooOriginalSyncReelQueue = syncReelQueue;
+syncReelQueue = function(){ if(reelsState.uooSearchMode) return; return uooOriginalSyncReelQueue.apply(this,arguments); };
+const uooOriginalRenderQaForDetail = renderQa;
+renderQa = function(){
+  const result=uooOriginalRenderQaForDetail.apply(this,arguments);
+  if(uooCurrentDetailPostId && document.getElementById("uooPostDetailPage")?.classList.contains("active")){
+    const src=document.getElementById("qa-post-"+uooCurrentDetailPostId);
+    const host=document.getElementById("uooPostDetailContent");
+    if(host && src){host.innerHTML="";host.appendChild(src);}
+  }
+  return result;
+};
+window.uooShowDetailPost=uooShowDetailPost;
+window.uooClosePostDetail=uooClosePostDetail;
 window.uooOpenSearch = uooOpenSearch;
 window.uooCloseSearch = uooCloseSearch;
 window.uooOpenSearchResult = uooOpenSearchResult;
@@ -9711,6 +9808,7 @@ function uooInstallSearchAndWatchTracking(){
 }
 if(document.readyState==="loading") document.addEventListener("DOMContentLoaded",uooInstallSearchAndWatchTracking);
 else uooInstallSearchAndWatchTracking();
+setInterval(()=>{if(document.getElementById("studioPage")?.classList.contains("active")){uooSampleAudience();uooRefreshStudio();}},300000);
 
 const uooFeatureStyle=document.createElement("style");
 uooFeatureStyle.textContent=`
@@ -9730,7 +9828,11 @@ uooFeatureStyle.textContent=`
 .uoo-studio-panel{margin-top:16px}.uoo-studio-panel h3{font-size:16px;font-weight:800;margin-bottom:12px}
 .uoo-content-row{display:flex;align-items:center;gap:12px;padding:11px 0;border-top:1px solid var(--border);font-size:12px;flex-wrap:wrap}.uoo-content-row span{flex:1;min-width:180px}.uoo-content-row b{color:var(--accent)}.uoo-content-row small{color:var(--muted)}
 .uoo-coming{display:inline-block;padding:7px 12px;border-radius:99px;background:rgba(255,192,87,.13);color:#ffc057;font-weight:800;font-size:12px}.uoo-monetization p{font-size:12px;color:var(--muted);margin-top:10px}
-.uoo-notif-actions{display:flex;gap:7px;flex-wrap:wrap;margin-top:7px}.uoo-notif-actions button{font-size:11px;font-weight:700;padding:5px 8px;border-radius:7px;background:var(--panel2);color:var(--accent)}
+.uoo-notif-actions{display:flex;gap:7px;flex-wrap:wrap;margin-top:7px}
+.uoo-profile-studio-entry{margin:0 24px 18px}.uoo-profile-studio-entry button{width:100%;display:flex;align-items:center;gap:12px;padding:13px 15px;border:1px solid var(--border);border-radius:14px;background:var(--panel2);text-align:left}.uoo-profile-studio-entry button>span:first-child{font-size:22px;color:var(--accent)}.uoo-profile-studio-entry button span:nth-child(2){display:grid;gap:3px;flex:1}.uoo-profile-studio-entry small{font-size:11px;color:var(--muted)}.uoo-profile-studio-arrow{font-size:24px;color:var(--muted)}
+.uoo-line-chart{width:100%;overflow:hidden}.uoo-line-chart svg{width:100%;height:auto;display:block;overflow:visible}.uoo-line-chart svg text{fill:var(--muted);font-size:10px}.uoo-chart-note{font-size:11px;color:var(--muted);margin:-5px 0 10px}.uoo-chart-legend{font-size:11px;color:var(--muted);margin-top:3px}.uoo-chart-legend span{color:var(--accent)}.uoo-chart-empty{padding:26px 8px;color:var(--muted);font-size:12px;text-align:center}.uoo-audience-now{font-size:12px;color:var(--muted);margin-top:8px}.uoo-audience-now b{font-size:19px;color:var(--accent);margin-right:4px}.uoo-audience-now span{font-size:10px}.uoo-post-detail-content{max-width:760px;width:100%;margin:0 auto;padding:14px}.uoo-extra-page{padding-bottom:90px}
+@media(max-width:800px){.mobile-nav button{font-size:9px}.mobile-nav button svg{width:19px;height:19px}.uoo-profile-studio-entry{margin:0 8px 16px}}
+@media(max-width:640px){.uoo-search-grid.uoo-notif-actions button{font-size:11px;font-weight:700;padding:5px 8px;border-radius:7px;background:var(--panel2);color:var(--accent)}
 @media(max-width:640px){.uoo-search-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:10px}.uoo-search-card>img,.uoo-search-card>video,.uoo-text-cover{height:190px}.uoo-studio-wrap{padding:12px}}
 `;
 document.head.appendChild(uooFeatureStyle);
