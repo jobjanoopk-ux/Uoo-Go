@@ -4808,7 +4808,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
     <div class="modal-head"><h2>Create Group</h2><button class="close-btn" onclick="closeGroupModal()">×</button></div>
     <div class="field"><label>Group Name</label><input id="groupName" type="text" placeholder="Group name"></div>
     <div class="field"><label>Group Image (optional)</label><input id="groupImage" type="file" accept="image/*"></div>
-    <div class="field"><label>Select Members (you will be admin)</label></div>
+    <div class="field"><label>Select Members (you will be admin)</label><input id="groupCreateUserSearch" type="search" placeholder="Search by name or @username" oninput="filterGroupUserPicker('groupMembers','group-member-cb','groupCreateUserSearch')" autocomplete="off"></div>
     <div id="groupMembers" style="max-height:200px;overflow-y:auto;background:var(--panel2);border:1px solid var(--border);border-radius:12px;padding:8px;"></div>
     <button class="modal-submit" onclick="createGroup()">Create Group</button>
   </div>
@@ -5058,11 +5058,14 @@ function uploadToCloudinaryWithProgress(file, onProgress, forceRaw = false){
       // Documents (PDF, DOCX, ZIP, etc.) must use Cloudinary's raw endpoint.
       const isRaw = !!forceRaw || (!isImage && !isVideo && !isAudio);
       if(!mime && !forceRaw){
-        return reject(new Error("File type could not be detected. Please choose the file again."));
+        return reject(new Error("File type could not be detected. Rename the file with its correct extension or choose another file."));
+      }
+      if(!String(CLOUDINARY_UPLOAD_PRESET || "").trim()){
+        return reject(new Error("Cloudinary upload preset is missing in the website configuration."));
       }
       const fd = new FormData();
       fd.append("file", file);
-      fd.append("upload_preset", CLOUDINARY_UPLOAD_PRESET);
+      fd.append("upload_preset", String(CLOUDINARY_UPLOAD_PRESET || "").trim());
       const resourceType = isRaw ? "raw" : ((isVideo || isAudio) ? "video" : "image");
       const url = `https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/${resourceType}/upload`;
       const xhr = new XMLHttpRequest();
@@ -5080,9 +5083,10 @@ function uploadToCloudinaryWithProgress(file, onProgress, forceRaw = false){
         let data = {};
         try{ data = JSON.parse(xhr.responseText || "{}"); }catch(parseErr){}
         if(xhr.status < 200 || xhr.status >= 300){
-          const cloudinaryMessage = data?.error?.message || data?.message || "Unknown Cloudinary error";
+          const headerMessage = xhr.getResponseHeader("X-Cld-Error") || "";
+          const cloudinaryMessage = data?.error?.message || data?.message || headerMessage || "Unknown Cloudinary error";
           const hint = xhr.status === 401 || xhr.status === 400
-            ? " Check that the Cloudinary upload preset exists and is set to Unsigned."
+            ? " Confirm the exact upload preset name and that it is configured as Unsigned in this Cloudinary cloud."
             : " Check your internet connection and Cloudinary settings.";
           reject(new Error(`Cloudinary upload failed (${xhr.status}): ${cloudinaryMessage}.${hint}`));
           return;
@@ -5258,6 +5262,60 @@ function getSafeUrl(raw){
     if(u.protocol === "http:" || u.protocol === "https:" || u.protocol === "blob:") return u.href;
   }catch(e){}
   return "";
+}
+
+// Some browsers/file pickers return an empty MIME type. Infer common media
+// types from the filename so photo uploads are not rejected unnecessarily.
+function getFileMime(file){
+  const supplied = String(file?.type || "").trim().toLowerCase();
+  if(supplied) return supplied;
+  const name = String(file?.name || "").toLowerCase();
+  const ext = name.includes(".") ? name.split(".").pop() : "";
+  const map = {
+    jpg:"image/jpeg", jpeg:"image/jpeg", png:"image/png", gif:"image/gif",
+    webp:"image/webp", avif:"image/avif", heic:"image/heic", heif:"image/heif",
+    mp4:"video/mp4", mov:"video/quicktime", webm:"video/webm", m4v:"video/x-m4v",
+    ogg:"video/ogg", mp3:"audio/mpeg", m4a:"audio/mp4", wav:"audio/wav",
+    pdf:"application/pdf", doc:"application/msword",
+    docx:"application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+  };
+  return map[ext] || "";
+}
+
+function groupCacheKey(uid){
+  return `uooGoGroups:${String(uid || "")}`;
+}
+function saveGroupsCache(uid, source=groups){
+  if(!uid) return;
+  try{
+    const safe = Object.values(source || {}).filter(g =>
+      g && g.id && Array.isArray(g.members) && g.members.includes(uid)
+    ).map(g => ({
+      id:g.id, name:String(g.name || "Group"), image:String(g.image || ""),
+      members:g.members, admins:Array.isArray(g.admins) ? g.admins : [],
+      creator:String(g.creator || uid),
+      createdMs:g.created?.toMillis?.() || (g.created instanceof Date ? g.created.getTime() : (Number(g.created) || Date.now()))
+    }));
+    localStorage.setItem(groupCacheKey(uid), JSON.stringify(safe));
+  }catch(e){ console.warn("Group cache save skipped:", e); }
+}
+function restoreGroupsCache(uid){
+  if(!uid) return;
+  try{
+    const saved = JSON.parse(localStorage.getItem(groupCacheKey(uid)) || "[]");
+    if(!Array.isArray(saved)) return;
+    saved.forEach(g => {
+      if(!g || !g.id || !Array.isArray(g.members) || !g.members.includes(uid)) return;
+      const restored = {
+        ...g, id:String(g.id),
+        created: Number.isFinite(Number(g.createdMs)) ? new Date(Number(g.createdMs)) : new Date()
+      };
+      groups[restored.id] = restored;
+      chatMeta["group__" + restored.id] = { type:"group", groupId:restored.id };
+      if(!Array.isArray(chats["group__" + restored.id])) chats["group__" + restored.id] = [];
+    });
+    if(saved.length) renderChats();
+  }catch(e){ console.warn("Group cache restore skipped:", e); }
 }
 
 function getUser(id){
@@ -6186,6 +6244,7 @@ function cleanupRealtimeListeners(){
 
   for(const unsub of allChatListeners.values()){ try{ unsub(); }catch(e){} }
   allChatListeners.clear();
+  groups = {};
 
   for(const unsub of Object.values(qaReplyUnsubs)){ try{ unsub(); }catch(e){} }
   qaReplyUnsubs = {};
@@ -6273,7 +6332,7 @@ onAuthStateChanged(auth, async (user) => {
       // behind the full-screen loader. Fall back to a local profile if rules deny it.
       try{
         const snap = await getDoc(doc(db, "users", user.uid));
-        if(snap.exists()) currentUser = { id: user.uid, ...snap.data() };
+        if(snap.exists()) currentUser = { ...snap.data(), id: user.uid };
         else currentUser = null;
       }catch(profileReadErr){
         console.error("Firestore profile read failed:", profileReadErr);
@@ -6342,9 +6401,12 @@ function startRealtimeListeners(){
   if(unsubPreviewQa){ try{ unsubPreviewQa(); }catch(e){} unsubPreviewQa = null; }
   if(!currentUser) return;
 
+  // Restore this account's last known group list immediately while Firestore
+  // obtains the authoritative server snapshot. Cached membership is UID-scoped.
+  const startupUid = auth.currentUser?.uid || currentUser.id;
+  restoreGroupsCache(startupUid);
+
   // Start direct-message subscriptions independently of the Groups listener.
-  // Previously this was only called from the Groups snapshot callback, so a
-  // Groups permission/query failure meant sent messages were saved but never rendered.
   startAllChatsListener();
 
   unsubUsers = onSnapshot(collection(db, "users"), (snap) => {
@@ -6352,19 +6414,24 @@ function startRealtimeListeners(){
     const nextUsers = [];
     snap.forEach(d => {
       if(d.id === currentUser.id){
-        currentUser = { id: d.id, ...d.data() };
+        currentUser = { ...d.data(), id: d.id };
         if(!Array.isArray(currentUser.savedPosts)) currentUser.savedPosts = [];
         if(!Array.isArray(currentUser.following)) currentUser.following = [];
         if(!Array.isArray(currentUser.followers)) currentUser.followers = [];
       } else {
-        nextUsers.push({ id: d.id, ...d.data() });
+        nextUsers.push({ ...d.data(), id: d.id });
       }
     });
     allUsers = nextUsers;
     syncSidebarUserHeader();
     renderChats(); renderStories(); renderProfile(); renderQa();
     if(currentChat) updateChatHeader(currentChat);
-  }, (err) => console.warn("Users listener:", err?.code));
+  }, (err) => {
+    console.error("Users listener failed:", err);
+    allUsers = [];
+    renderChats(); renderStories(); renderProfile(); renderQa();
+    showToast(`User search unavailable: ${err?.code || err?.message || "Allow authenticated users to read user profiles in Firestore Rules"}`, "danger");
+  });
 
   unsubStories = onSnapshot(collection(db, "stories"), (snap) => {
     if(!currentUser) return;
@@ -6381,8 +6448,7 @@ function startRealtimeListeners(){
       if(createdMs === null || (createdMs >= cutoff && createdMs <= now + 60000)) nextStories.push(s);
     });
     nextStories.sort((a, b) => {
-      const getMs = x => x.created?.toMillis?.() || (typeof x.created === "number" ? x.created : 0);
-      return getMs(a) - getMs(b);
+      return getStoryTimestampMs(a) - getStoryTimestampMs(b);
     });
     stories = nextStories;
     renderStories();
@@ -6412,33 +6478,77 @@ function startRealtimeListeners(){
     if(currentChat) renderMessages();
   }, (err) => console.warn("DeletedMessages listener:", err?.code));
 
-  unsubMyGroups = onSnapshot(query(collection(db, "groups"), where("members", "array-contains", currentUser.id)), (snap) => {
-    if(!currentUser) return;
-    const nextGroups = {};
-    snap.forEach(d => { nextGroups[d.id] = { id: d.id, ...d.data() }; });
-    groups = nextGroups;
-    // Register every group as a first-class chat immediately. This is independent
-    // of the direct-message "chats" collection, so newly added members see it too.
-    const activeGroupChatIds = new Set();
-    Object.keys(groups).forEach(gid => {
-      const cid = "group__" + gid;
-      activeGroupChatIds.add(cid);
-      chatMeta[cid] = { type: "group", groupId: gid };
-      if(!chats[cid]) chats[cid] = [];
-      subscribeChatMessages(cid);
-    });
-    // Stop listening to groups the current account has left or been removed from.
-    for(const [cid, unsub] of allChatListeners.entries()){
-      if(cid.startsWith("group__") && !activeGroupChatIds.has(cid) && cid !== currentChat){
-        try{ unsub(); }catch(e){}
-        allChatListeners.delete(cid);
-        delete chats[cid];
-        delete chatMeta[cid];
+  // Always query with the Firebase Authentication UID. The profile object can
+  // be refreshed independently by the users listener; auth.currentUser.uid is
+  // the authoritative identity used by Firestore Security Rules.
+  const groupsUid = auth.currentUser?.uid;
+  if(!groupsUid){
+    console.error("Groups listener not started: Firebase Auth UID is unavailable.");
+    showToast("Groups could not load: please sign in again.", "danger");
+  } else {
+    const myGroupsQuery = query(
+      collection(db, "groups"),
+      where("members", "array-contains", groupsUid)
+    );
+    unsubMyGroups = onSnapshot(myGroupsQuery, (snap) => {
+      if(!currentUser || auth.currentUser?.uid !== groupsUid) return;
+      const nextGroups = {};
+      snap.forEach(d => {
+        const data = d.data() || {};
+        if(Array.isArray(data.members) && data.members.includes(groupsUid)){
+          nextGroups[d.id] = { ...data, id: d.id };
+        } else {
+          console.warn("Ignoring group document without the signed-in UID in members:", d.id);
+        }
+      });
+
+      // Firestore can briefly deliver an empty initial snapshot while its
+      // local cache/server state is being reconciled after login or refresh.
+      // Never erase a previously saved membership list from that transient
+      // empty result. A non-empty authoritative snapshot replaces the cache.
+      // Explicit group deletion removes the item from local state/cache below.
+      if(snap.empty && Object.keys(groups).length){
+        console.info("Keeping previously cached groups until membership is confirmed.");
+      } else {
+        groups = nextGroups;
       }
-    }
-    startAllChatsListener();
-    renderChats();
-  }, (err) => console.warn("Groups listener:", err?.code));
+      saveGroupsCache(groupsUid, groups);
+
+      // Group subscriptions are managed independently from direct messages.
+      const activeGroupChatIds = new Set();
+      Object.keys(groups).forEach(gid => {
+        const cid = "group__" + gid;
+        activeGroupChatIds.add(cid);
+        chatMeta[cid] = { type: "group", groupId: gid };
+        if(!Array.isArray(chats[cid])) chats[cid] = [];
+        subscribeChatMessages(cid);
+      });
+
+      // Remove only group message listeners for groups the account has left.
+      for(const [cid, unsub] of allChatListeners.entries()){
+        if(cid.startsWith("group__") && !activeGroupChatIds.has(cid) && cid !== currentChat){
+          try{ unsub(); }catch(e){}
+          allChatListeners.delete(cid);
+          delete chats[cid];
+          delete chatMeta[cid];
+        }
+      }
+      console.info("UOO GO groups loaded:", {
+        authUid: groupsUid,
+        count: Object.keys(groups).length,
+        groupIds: Object.keys(groups)
+      });
+      renderChats();
+    }, (err) => {
+      console.error("Groups listener failed:", {
+        code: err?.code,
+        message: err?.message,
+        authUid: groupsUid,
+        profileUid: currentUser?.id
+      }, err);
+      showToast(`Groups could not load: ${err?.code || err?.message || "Check Firestore groups read/list rules"}`, "danger");
+    });
+  }
 
   unsubStoryViewers = onSnapshot(collection(db, "storyViews"), (snap) => {
     if(!currentUser) return;
@@ -6600,81 +6710,82 @@ async function persistChatMessage(cid, payload){
 
 function startAllChatsListener(){
   if(!currentUser) return;
-  // Rehydrate accepted DM identities so the conversation name is not lost on reload.
-  // The live chats/messages still come from Firestore; this cache only restores the list identity.
+  const signedInUid = auth.currentUser?.uid || currentUser.id;
+
+  // Rehydrate accepted DM identities. Group membership is loaded separately
+  // from /groups using the authenticated Firebase UID.
   try {
-    const saved = JSON.parse(localStorage.getItem(`uooAcceptedChats:${currentUser.id}`) || "[]");
+    const saved = JSON.parse(localStorage.getItem(`uooAcceptedChats:${signedInUid}`) || "[]");
     saved.forEach(uid => {
-      if(typeof uid === "string" && uid && uid !== currentUser.id) {
-        const cid = dmChatId(currentUser.id, uid);
+      if(typeof uid === "string" && uid && uid !== signedInUid) {
+        const cid = dmChatId(signedInUid, uid);
         chatMeta[cid] = { type: "dm", otherId: uid };
         if(!chats[cid]) chats[cid] = [];
       }
     });
   } catch (storageErr) { console.warn("Accepted chat cache unavailable", storageErr); }
+
   if(unsubAllChats){ try{ unsubAllChats(); }catch(e){} }
-  unsubAllChats = onSnapshot(query(collection(db, "chats"), where("participants", "array-contains", currentUser.id)), (snap) => {
-    if(!currentUser) return;
-    const still = new Set();
-    snap.forEach(chatDoc => {
-      const cid = chatDoc.id;
-      const parts = cid.split("__");
-      if(parts.length !== 2 || !parts.includes(currentUser.id)) return;
-      still.add(cid);
-      chatMeta[cid] = { type: "dm", otherId: parts[0] === currentUser.id ? parts[1] : parts[0] };
-      if(!allChatListeners.has(cid)){
-        const q = query(collection(db, "chats", cid, "messages"));
-        const unsub = onSnapshot(q, (msgSnap) => {
-          const list = [];
-          msgSnap.forEach(d => list.push({ id: d.id, ...d.data() }));
-          const messageMs = m => m?.created?.toMillis?.() || (m?.created instanceof Date ? m.created.getTime() : (typeof m?.created === "number" ? m.created : (typeof m?.created === "string" ? (Date.parse(m.created) || 0) : 0)));
-          list.sort((a, b) => messageMs(a) - messageMs(b));
-          chats[cid] = list;
-          if(currentUser && deletedChats.has(cid)){
-            const lastMsg = list[list.length - 1];
-            if(lastMsg && lastMsg.sender !== currentUser.id){
-              deletedChats.delete(cid);
-              try{ deleteDoc(doc(db, "deletedChats", `${currentUser.id}__${cid}`)); }catch(e){}
+  unsubAllChats = onSnapshot(
+    query(collection(db, "chats"), where("participants", "array-contains", signedInUid)),
+    (snap) => {
+      if(!currentUser || (auth.currentUser?.uid && auth.currentUser.uid !== signedInUid)) return;
+      const stillDm = new Set();
+
+      snap.forEach(chatDoc => {
+        const cid = chatDoc.id;
+        const parts = cid.split("__");
+        if(parts.length !== 2 || !parts.includes(signedInUid)) return;
+        stillDm.add(cid);
+        chatMeta[cid] = {
+          type: "dm",
+          otherId: parts[0] === signedInUid ? parts[1] : parts[0]
+        };
+
+        if(!allChatListeners.has(cid)){
+          const q = query(collection(db, "chats", cid, "messages"));
+          const unsub = onSnapshot(q, (msgSnap) => {
+            const list = [];
+            msgSnap.forEach(d => list.push({ id: d.id, ...d.data() }));
+            list.sort((a, b) => messageTimestampMs(a) - messageTimestampMs(b));
+            chats[cid] = list;
+
+            if(currentUser && deletedChats.has(cid)){
+              const lastMsg = list[list.length - 1];
+              if(lastMsg && lastMsg.sender !== signedInUid){
+                deletedChats.delete(cid);
+                deleteDoc(doc(db, "deletedChats", `${signedInUid}__${cid}`)).catch(() => {});
+              }
             }
-          }
-          renderChats();
-          if(currentChat === cid){ markMessagesSeen(cid); renderMessages(); }
-        }, (err) => {
-          console.error("Direct chat messages listener failed:", err);
-          if(currentChat === cid) showToast(`Messages could not load: ${err?.code || err?.message || "Firestore rules"}`, "danger");
-        });
-        allChatListeners.set(cid, unsub);
+            renderChats();
+            if(currentChat === cid){ markMessagesSeen(cid); renderMessages(); }
+          }, (err) => {
+            console.error("Direct chat messages listener failed:", cid, err);
+            if(currentChat === cid) showToast(`Messages could not load: ${err?.code || err?.message || "Firestore rules"}`, "danger");
+          });
+          allChatListeners.set(cid, unsub);
+        }
+      });
+
+      // Never remove group listeners here: they are managed only by the
+      // /groups membership listener. The two snapshots can arrive in either order.
+      for(const [cid, unsub] of allChatListeners.entries()){
+        if(!cid.startsWith("group__") && !stillDm.has(cid) && cid !== currentChat){
+          try{ unsub(); }catch(e){}
+          allChatListeners.delete(cid);
+          delete chats[cid];
+          if(chatMeta[cid]?.type === "dm") delete chatMeta[cid];
+        }
       }
-    });
-    for(const gid of Object.keys(groups)){
-      const cid = "group__" + gid;
-      still.add(cid);
-      chatMeta[cid] = { type: "group", groupId: gid };
-      if(!allChatListeners.has(cid)){
-        const q = query(collection(db, "chats", cid, "messages"));
-        const unsub = onSnapshot(q, (msgSnap) => {
-          const list = [];
-          msgSnap.forEach(d => list.push({ id: d.id, ...d.data() }));
-          const messageMs = m => m?.created?.toMillis?.() || (m?.created instanceof Date ? m.created.getTime() : (typeof m?.created === "number" ? m.created : (typeof m?.created === "string" ? (Date.parse(m.created) || 0) : 0)));
-          list.sort((a, b) => messageMs(a) - messageMs(b));
-          chats[cid] = list;
-          renderChats();
-          if(currentChat === cid){ markMessagesSeen(cid); renderMessages(); }
-        }, (err) => {
-          console.error("Group chat messages listener failed:", err);
-          if(currentChat === cid) showToast(`Group messages could not load: ${err?.code || err?.message || "Firestore rules"}`, "danger");
-        });
-        allChatListeners.set(cid, unsub);
+      renderChats();
+    },
+    (err) => {
+      console.error("Direct chat list listener failed:", err);
+      if(currentChat && !String(currentChat).startsWith("group__")){
+        showToast(`Chat list permission error: ${err?.code || err?.message || "Firestore Rules"}`, "danger");
       }
     }
-    for(const [cid, unsub] of allChatListeners.entries()){
-      if(!still.has(cid) && cid !== currentChat){ try{ unsub(); }catch(e){} allChatListeners.delete(cid); delete chats[cid]; }
-    }
-    renderChats();
-  }, (err) => {
-    console.error("AllChats parent listener failed:", err);
-    if(currentChat) showToast(`Chat list permission error: ${err?.code || err?.message || "Firestore Rules"}`, "danger");
-  });
+  );
 }
 
 /* ===== NAVIGATION ===== */
@@ -6849,6 +6960,13 @@ function renderChats(filterQ=""){
   if(!currentUser){ list.innerHTML = ""; updateUnreadChatBadges(0); return; }
 
   const ids = new Set();
+  // The groups collection is authoritative; always reconstruct the chat meta
+  // so a delayed companion-chat snapshot cannot hide a valid group.
+  Object.keys(groups).forEach(gid => {
+    const cid = "group__" + gid;
+    chatMeta[cid] = { type:"group", groupId:gid };
+    if(!Array.isArray(chats[cid])) chats[cid] = [];
+  });
   Object.keys(chats).forEach(cid => { if(!deletedChats.has(cid)) ids.add(cid); });
   Object.keys(chatMeta).forEach(cid => { if(!deletedChats.has(cid)) ids.add(cid); });
   Object.keys(groups).forEach(gid => { const cid = "group__" + gid; if(!deletedChats.has(cid)) ids.add(cid); });
@@ -7134,11 +7252,16 @@ async function sendMedia(input, kind){
   const f = input?.files?.[0];
   if(!f || !currentUser || !currentChat) return;
   const targetChatId = currentChat;
-  const meta = chatMeta[targetChatId];
+  const signedInUid = auth.currentUser?.uid || currentUser.id;
+  let meta = chatMeta[targetChatId];
+  if(!meta && targetChatId.startsWith("group__")){
+    const gid = targetChatId.slice("group__".length);
+    if(groups[gid]) meta = chatMeta[targetChatId] = { type:"group", groupId:gid };
+  }
   if(meta?.type === "dm" && isUserBlockedEitherWay(meta.otherId)){
     showToast("Cannot send media in a blocked chat.", "danger"); input.value = ""; return;
   }
-  const mime = String(f.type || "").toLowerCase();
+  const mime = getFileMime(f);
   const isVid = mime.startsWith("video/");
   const isImg = mime.startsWith("image/");
   if(kind !== "doc" && !isVid && !isImg){ showToast("Choose a photo or video for this button. Use Attach for documents.", "danger"); input.value = ""; return; }
@@ -7152,15 +7275,15 @@ async function sendMedia(input, kind){
     const url = await uploadToCloudinaryWithProgress(f, pct => showUploadProgress("Uploading...", pct), kind === "doc");
     const msgType = kind === "doc" ? "doc" : (isVid ? "video" : "image");
     const payload = {
-      sender: currentUser.id, text: "", type: msgType, mediaUrl: url,
-      fileName: f.name || "file", time: timeNow(), seenBy: [currentUser.id],
+      sender: signedInUid, text: "", type: msgType, mediaUrl: url,
+      fileName: f.name || "file", time: timeNow(), seenBy: [signedInUid],
       reactions: {}, created: serverTimestamp()
     };
     if(replyTo) payload.replyTo = { id: replyTo.id, senderName: replyTo.senderName, text: truncate(replyTo.text, 70) };
     if(meta?.type === "dm") await ensureDmChatDoc(meta.otherId);
     else if(meta?.type === "group"){
       const group = groups[meta.groupId];
-      if(!group || !(group.members || []).includes(currentUser.id)) throw new Error("You are not a member of this group.");
+      if(!group || !(group.members || []).includes(signedInUid)) throw new Error("You are not a member of this group.");
     } else throw new Error("Chat room is not ready. Reopen the chat and try again.");
     subscribeChatMessages(targetChatId);
     await persistChatMessage(targetChatId, payload);
@@ -7680,59 +7803,160 @@ function openBlockedList(){
 function closeBlockedList(){ document.getElementById("blockedListModal")?.classList.remove("show"); }
 
 /* ===== GROUPS & CHAT INFO ===== */
+async function ensureGroupChatDocument(gid, groupData){
+  if(!currentUser || !gid || !groupData) return;
+  const cid = "group__" + gid;
+  await setDoc(doc(db, "chats", cid), {
+    type: "group",
+    groupId: gid,
+    participants: Array.from(new Set(Array.isArray(groupData.members) ? groupData.members : [])),
+    created: groupData.created || serverTimestamp()
+  }, { merge: true });
+}
+
+function renderGroupUserPicker(boxId, checkboxClass, searchId, excludedIds=[]){
+  const box = document.getElementById(boxId);
+  if(!box) return;
+  const excluded = new Set(excludedIds || []);
+  const q = (document.getElementById(searchId)?.value || "").trim().toLowerCase().replace(/^@/, "");
+  const selected = new Set(Array.from(box.querySelectorAll(`.${checkboxClass}:checked`)).map(el => el.value));
+  const eligible = (Array.isArray(allUsers) ? allUsers : [])
+    .filter(u => u && u.id && u.id !== currentUser?.id && !excluded.has(u.id) && !isUserBlockedEitherWay(u.id))
+    .filter(u => !q || String(u.username || "").toLowerCase().includes(q) || String(u.name || "").toLowerCase().includes(q));
+  if(!eligible.length){
+    box.innerHTML = `<div style="color:var(--muted);font-size:12.5px;padding:10px;">${allUsers.length ? "No users match this search." : "Users are not available. Check Firestore users read/list permission."}</div>`;
+    return;
+  }
+  box.innerHTML = eligible.map(u => `
+    <label class="member-row" style="cursor:pointer;">
+      <input type="checkbox" value="${escapeHTML(u.id)}" class="${checkboxClass}" ${selected.has(u.id) ? "checked" : ""}>
+      ${avatarHTML(u)}
+      <div class="mi"><div class="mn">${escapeHTML(u.name || "User")}</div><div class="mu">@${escapeHTML(u.username || "user")}</div></div>
+    </label>
+  `).join("");
+}
+function filterGroupUserPicker(boxId, checkboxClass, searchId, excludedIds=[]){
+  renderGroupUserPicker(boxId, checkboxClass, searchId, excludedIds);
+}
 function openGroupModal(){
   if(!currentUser) return;
   const gn = document.getElementById("groupName");
   const gi = document.getElementById("groupImage");
+  const search = document.getElementById("groupCreateUserSearch");
   if(gn) gn.value = "";
   if(gi) gi.value = "";
-  const box = document.getElementById("groupMembers");
-  if(!box) return;
-  const eligible = allUsers.filter(u => !isUserBlockedEitherWay(u.id));
-  if(!eligible.length){
-    box.innerHTML = `<div style="color:var(--muted);font-size:12.5px;padding:8px;">No other users available.</div>`;
-  } else {
-    box.innerHTML = eligible.map(u => `
-      <label class="member-row" style="cursor:pointer;">
-        <input type="checkbox" value="${escapeHTML(u.id)}" class="group-member-cb">
-        ${avatarHTML(u)}
-        <div class="mi"><div class="mn">${escapeHTML(u.name || "User")}</div><div class="mu">@${escapeHTML(u.username || "user")}</div></div>
-      </label>
-    `).join("");
-  }
+  if(search) search.value = "";
+  renderGroupUserPicker("groupMembers", "group-member-cb", "groupCreateUserSearch");
   document.getElementById("groupModal")?.classList.add("show");
 }
 function closeGroupModal(){ document.getElementById("groupModal")?.classList.remove("show"); }
 
 async function createGroup(){
-  if(!currentUser) return;
+  const uid = auth.currentUser?.uid;
+  const createBtn = document.querySelector('#groupModal .modal-submit');
+  if(!uid || !currentUser){
+    showToast("Please sign in again before creating a group.", "danger");
+    return;
+  }
   const name = (document.getElementById("groupName")?.value || "").trim();
   if(!name){ showToast("Enter a group name.", "danger"); return; }
-  const checkedIds = Array.from(document.querySelectorAll(".group-member-cb:checked")).map(cb => cb.value);
-  const members = Array.from(new Set([currentUser.id, ...checkedIds]));
+  if(createBtn?.disabled) return;
+
+  const checkedIds = Array.from(document.querySelectorAll("#groupMembers .group-member-cb:checked"))
+    .map(cb => String(cb.value || "").trim())
+    // The picker values are Firestore /users document IDs. Resolve them
+    // against the loaded profiles so only real account UIDs are persisted.
+    .map(id => {
+      const profile = (Array.isArray(allUsers) ? allUsers : []).find(u =>
+        String(u?.id || "") === id || String(u?.uid || "") === id || String(u?.authUid || "") === id
+      );
+      return String(profile?.id || profile?.uid || profile?.authUid || id).trim();
+    })
+    .filter(id => id && id !== uid);
+  const members = Array.from(new Set([uid, ...checkedIds]));
+  const file = document.getElementById("groupImage")?.files?.[0] || null;
   let imageUrl = "";
-  const file = document.getElementById("groupImage")?.files?.[0];
-  if(file){
-    startSimulatedLoader("Uploading group image...", 15);
-    try{ imageUrl = await uploadToCloudinaryWithProgress(file); }
-    catch(e){ hideGlobalLoaderImmediately(); showToast("Failed to upload group image.", "danger"); return; }
-  }
+  if(createBtn){ createBtn.disabled = true; createBtn.dataset.originalText = createBtn.textContent; createBtn.textContent = "Creating..."; }
+
   try{
-    const gRef = await addDoc(collection(db, "groups"), {
-      name, image: imageUrl, members, admins: [currentUser.id], creator: currentUser.id, created: serverTimestamp()
-    });
-    const cid = "group__" + gRef.id;
-    groups[gRef.id] = { id: gRef.id, name, image: imageUrl, members, admins: [currentUser.id], creator: currentUser.id };
-    chatMeta[cid] = { type: "group", groupId: gRef.id };
-    chats[cid] = chats[cid] || [];
+    if(file){
+      startSimulatedLoader("Uploading group image...", 15);
+      try{
+        imageUrl = await uploadToCloudinaryWithProgress(file);
+      }catch(uploadErr){
+        hideGlobalLoaderImmediately();
+        console.error("Group image upload failed:", uploadErr);
+        showToast(`Group image upload failed: ${uploadErr?.message || "Check Cloudinary settings"}`, "danger");
+        return;
+      }
+    }
+
+    const groupData = {
+      name,
+      image: imageUrl,
+      members,
+      admins: [uid],
+      creator: uid,
+      created: serverTimestamp()
+    };
+
+    // Only this awaited Firestore write decides whether the group was created.
+    // Chat opening/listener failures must never report a successful save as failed.
+    let groupRef;
+    try{
+      groupRef = await addDoc(collection(db, "groups"), groupData);
+    }catch(writeErr){
+      console.error("Group Firestore create denied/failed:", {
+        code: writeErr?.code,
+        message: writeErr?.message,
+        authUid: uid,
+        projectId: firebaseConfig.projectId,
+        membersCount: members.length
+      }, writeErr);
+      const detail = writeErr?.code ? `${writeErr.code}: ${writeErr.message || ""}` : (writeErr?.message || "Unknown Firestore error");
+      showToast(`Group was not saved: ${detail}`, "danger");
+      if(file) hideGlobalLoaderImmediately();
+      return;
+    }
+
+    const gid = groupRef.id;
+    const cid = "group__" + gid;
+    const savedGroup = { id: gid, ...groupData, created: new Date() };
+
+    // Create the companion chat document as well as the authoritative group
+    // document. The group remains saved even if this optional metadata write
+    // is rejected; group membership is always checked from /groups/{gid}.
+    try{
+      await ensureGroupChatDocument(gid, savedGroup);
+    }catch(chatDocErr){
+      console.warn("Group document saved; companion chat metadata could not be created:", chatDocErr?.code || chatDocErr?.message || chatDocErr);
+    }
+
+    groups[gid] = savedGroup;
+    chatMeta[cid] = { type: "group", groupId: gid };
+    saveGroupsCache(uid, groups);
+    if(!Array.isArray(chats[cid])) chats[cid] = [];
     subscribeChatMessages(cid);
     closeGroupModal();
+    renderChats();
     if(file) finishGlobalLoader("Group created");
-    showToast("Group created!", "success");
-    openChat(cid);
-  }catch(e){
+    showToast("Group created and saved successfully!", "success");
+
+    // Opening the new chat is a separate UI step. A UI/listener error must
+    // never undo or hide the successfully saved Firestore group.
+    try{
+      await openChat(cid);
+    }catch(openErr){
+      console.error("Group saved, but opening its chat failed:", openErr);
+      renderChats();
+      showToast("Group saved. Open it from the Groups chat list.", "warning");
+    }
+  }catch(err){
+    console.error("Unexpected group creation error:", err);
     if(file) hideGlobalLoaderImmediately();
-    showToast("Could not create group.", "danger");
+    showToast(`Group creation error: ${err?.message || "Please try again."}`, "danger");
+  }finally{
+    if(createBtn){ createBtn.disabled = false; createBtn.textContent = createBtn.dataset.originalText || "Create Group"; }
   }
 }
 
@@ -7795,21 +8019,18 @@ function openGroupInfo(){
     <div class="field"><label>Members</label></div>
     <div style="max-height:240px;overflow-y:auto;">${membersHtml}</div>
     ${isAdmin ? `
-      <div class="field" style="margin-top:14px;"><label>Add people to this group</label></div>
-      <div style="max-height:180px;overflow-y:auto;border:1px solid var(--border);border-radius:12px;padding:6px;">
-        ${allUsers.filter(u => !(g.members || []).includes(u.id) && !isUserBlockedEitherWay(u.id)).map(u => `
-          <label class="member-row" style="cursor:pointer;">
-            <input type="checkbox" class="group-add-member-cb" value="${escapeHTML(u.id)}">
-            ${avatarHTML(u)}
-            <div class="mi"><div class="mn">${escapeHTML(u.name || "User")}</div><div class="mu">@${escapeHTML(u.username || "user")}</div></div>
-          </label>
-        `).join("") || `<div style="color:var(--muted);font-size:12.5px;padding:8px;">No more users available to add.</div>`}
-      </div>
+      <div class="field" style="margin-top:14px;"><label>Add people to this group — search by name or username</label><input id="groupAddUserSearch" type="search" placeholder="Search @username or name" oninput="filterGroupUserPicker('groupAddUserResults','group-add-member-cb','groupAddUserSearch',groups['${escapeHTML(g.id)}']?.members || [])" autocomplete="off"></div>
+      <div id="groupAddUserResults" style="max-height:180px;overflow-y:auto;border:1px solid var(--border);border-radius:12px;padding:6px;"></div>
       <button class="modal-submit" onclick="addGroupMembers('${escapeHTML(g.id)}')">Add Selected Members</button>
       <button class="modal-submit" style="background:rgba(255,92,122,.18);color:var(--danger);border:1px solid rgba(255,92,122,.35);" onclick="deleteGroup('${escapeHTML(g.id)}')">Delete Group</button>
     ` : ""}
   `;
   document.getElementById("groupInfoModal")?.classList.add("show");
+  if(isAdmin){
+    const search = document.getElementById("groupAddUserSearch");
+    if(search) search.value = "";
+    renderGroupUserPicker("groupAddUserResults", "group-add-member-cb", "groupAddUserSearch", g.members || []);
+  }
 }
 function closeGroupInfo(){ document.getElementById("groupInfoModal")?.classList.remove("show"); }
 function editGroup(){ openGroupInfo(); }
@@ -7817,7 +8038,7 @@ function editGroup(){ openGroupInfo(); }
 async function addGroupMembers(gid){
   if(!currentUser || !gid) return;
   const g = groups[gid];
-  if(!g || !(g.admins || []).includes(currentUser.id)){
+  if(!g || !((g.admins || []).includes(currentUser.id) || g.creator === currentUser.id)){
     showToast("Only group admins can add members.", "danger");
     return;
   }
@@ -7833,15 +8054,18 @@ async function addGroupMembers(gid){
     // Update locally for an immediate UI response; the realtime group listener
     // will reconcile this with Firestore for every member.
     g.members = Array.from(new Set([...(g.members || []), ...selected]));
+    saveGroupsCache(auth.currentUser?.uid || currentUser?.id, groups);
     const cid = "group__" + gid;
     chatMeta[cid] = { type: "group", groupId: gid };
+    // Group membership lives in /groups/{gid}; no parent chat metadata write
+    // is needed to make the new members' message subcollection available.
     subscribeChatMessages(cid);
     renderChats();
     openGroupInfo();
     showToast(`${selected.length} member${selected.length === 1 ? "" : "s"} added to group.`, "success");
   }catch(err){
     console.error("Add group members failed:", err);
-    showToast(`Could not add members: ${err?.code || err?.message || "Check Firestore Rules"}`, "danger");
+    showToast(`Could not add members. Firestore rejected the update: ${err?.code || err?.message || "Check groups update rules"}`, "danger");
   }
 }
 
@@ -7851,6 +8075,7 @@ async function saveGroupEdit(gid){
   try{
     await updateDoc(doc(db, "groups", gid), { name: nextName });
     if(groups[gid]) groups[gid].name = nextName;
+    saveGroupsCache(auth.currentUser?.uid || currentUser?.id, groups);
     updateChatHeader("group__" + gid);
     renderChats();
     showToast("Group renamed", "success");
@@ -7861,6 +8086,7 @@ async function makeAdmin(gid, uid){
   try{
     await updateDoc(doc(db, "groups", gid), { admins: arrayUnion(uid) });
     if(groups[gid] && !groups[gid].admins.includes(uid)) groups[gid].admins.push(uid);
+    saveGroupsCache(auth.currentUser?.uid || currentUser?.id, groups);
     openGroupInfo();
   }catch(e){ showToast("Failed", "danger"); }
 }
@@ -7869,6 +8095,7 @@ async function removeAdmin(gid, uid){
   try{
     await updateDoc(doc(db, "groups", gid), { admins: arrayRemove(uid) });
     if(groups[gid]) groups[gid].admins = (groups[gid].admins || []).filter(x => x !== uid);
+    saveGroupsCache(auth.currentUser?.uid || currentUser?.id, groups);
     openGroupInfo();
   }catch(e){ showToast("Failed", "danger"); }
 }
@@ -7877,6 +8104,7 @@ async function removeMember(gid, uid){
   try{
     await updateDoc(doc(db, "groups", gid), { members: arrayRemove(uid), admins: arrayRemove(uid) });
     if(groups[gid]) groups[gid].members = (groups[gid].members || []).filter(x => x !== uid);
+    saveGroupsCache(auth.currentUser?.uid || currentUser?.id, groups);
     openGroupInfo();
     showToast("Member removed");
   }catch(e){ showToast("Failed", "danger"); }
@@ -7891,6 +8119,11 @@ async function deleteGroup(gid){
   try{
     await deleteDoc(doc(db, "groups", gid));
     delete groups[gid];
+    delete chatMeta["group__" + gid];
+    delete chats["group__" + gid];
+    const groupUnsub = allChatListeners.get("group__" + gid);
+    if(groupUnsub){ try{ groupUnsub(); }catch(e){} allChatListeners.delete("group__" + gid); }
+    saveGroupsCache(auth.currentUser?.uid || currentUser?.id, groups);
     closeGroupInfo();
     if(currentChat === "group__" + gid) closeChat();
     renderChats();
@@ -7902,12 +8135,18 @@ async function deleteGroup(gid){
 function getVisibleStories(){
   if(!currentUser) return [];
   // Only own stories and stories from users whose follow request was accepted.
+  const viewerUid = auth.currentUser?.uid || currentUser.id;
   const following = new Set(Array.isArray(currentUser.following) ? currentUser.following : []);
-  return stories.filter(s => s.uid && (s.uid === currentUser.id || following.has(s.uid)) && !isUserBlockedEitherWay(s.uid));
+  return stories.filter(s => s.uid && (s.uid === viewerUid || following.has(s.uid)) && !isUserBlockedEitherWay(s.uid));
 }
 
 function getStoryTimestampMs(story){
-  return story?.created?.toMillis?.() || (typeof story?.created === "number" ? story.created : 0);
+  const v = story?.created;
+  if(v?.toMillis) return v.toMillis();
+  if(v instanceof Date) return v.getTime();
+  if(typeof v === "number") return v;
+  if(typeof v === "string") return Date.parse(v) || 0;
+  return Number(story?.createdMs || 0);
 }
 function getGroupedVisibleStories(){
   const groups = new Map();
@@ -7964,12 +8203,13 @@ function openStoryModal(){
 function closeStoryModal(){ document.getElementById("storyModal")?.classList.remove("show"); }
 
 async function createStory(){
-  if(!currentUser) return;
+  const signedInUid = auth.currentUser?.uid || currentUser?.id;
+  if(!currentUser || !signedInUid) return;
   const text = (document.getElementById("storyText")?.value || "").trim();
   const file = document.getElementById("storyImage")?.files?.[0];
   if(!text && !file){ showToast("Add text or photo/video for your story.", "danger"); return; }
 
-  const mime = String(file?.type || "").toLowerCase();
+  const mime = getFileMime(file);
   const isVid = mime.startsWith("video/");
   if(isVid && file){
     try{ await validateVideoMax20s(file); }
@@ -7999,9 +8239,9 @@ async function createStory(){
 
   try{
     const docRef = await addDoc(collection(db, "stories"), {
-      uid: currentUser.id, text, image: imageUrl, mediaType, created: serverTimestamp()
+      uid: signedInUid, text, image: imageUrl, mediaType, created: serverTimestamp()
     });
-    stories.push({ id: docRef.id, uid: currentUser.id, text, image: imageUrl, mediaType, created: Date.now() });
+    stories.push({ id: docRef.id, uid: signedInUid, text, image: imageUrl, mediaType, created: Date.now() });
     closeStoryModal();
     if(file) finishGlobalLoader("Story published");
     showToast("Story published!", "success");
