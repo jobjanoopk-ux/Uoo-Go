@@ -5320,7 +5320,14 @@ function restoreGroupsCache(uid){
 
 function getUser(id){
   if(!id) return null;
-  return allUsers.find(u => u.id === id) || null;
+  const key = String(id);
+  return allUsers.find(u => String(u.id || "") === key || String(u.authUid || "") === key || String(u.uid || "") === key) || null;
+}
+
+// Group membership and Firestore Security Rules must always use Firebase Auth UIDs,
+// never a username, email, or unrelated profile document key.
+function getProfileAuthUid(profile){
+  return String(profile?.authUid || profile?.uid || profile?.id || "").trim();
 }
 
 function getInitial(u){
@@ -6332,14 +6339,14 @@ onAuthStateChanged(auth, async (user) => {
       // behind the full-screen loader. Fall back to a local profile if rules deny it.
       try{
         const snap = await getDoc(doc(db, "users", user.uid));
-        if(snap.exists()) currentUser = { ...snap.data(), id: user.uid };
+        if(snap.exists()) currentUser = { ...snap.data(), id: user.uid, authUid: user.uid };
         else currentUser = null;
       }catch(profileReadErr){
         console.error("Firestore profile read failed:", profileReadErr);
         currentUser = null;
       }
       if(!currentUser){
-        currentUser = { id: user.uid, name: user.displayName || "User", username: "user_" + user.uid.slice(0, 6), bio: "", link: "", image: "", following: [], followers: [], savedPosts: [], email: user.email };
+        currentUser = { id: user.uid, authUid: user.uid, name: user.displayName || "User", username: "user_" + user.uid.slice(0, 6), bio: "", link: "", image: "", following: [], followers: [], savedPosts: [], email: user.email };
         try{
           await setDoc(doc(db, "users", user.uid), { ...currentUser, online: true, typingIn: "", lastSeen: serverTimestamp(), created: serverTimestamp() }, { merge: true });
         }catch(profileWriteErr){
@@ -6419,7 +6426,8 @@ function startRealtimeListeners(){
         if(!Array.isArray(currentUser.following)) currentUser.following = [];
         if(!Array.isArray(currentUser.followers)) currentUser.followers = [];
       } else {
-        nextUsers.push({ ...d.data(), id: d.id });
+        const profileData = d.data() || {};
+        nextUsers.push({ ...profileData, id: d.id, authUid: String(profileData.authUid || profileData.uid || d.id) });
       }
     });
     allUsers = nextUsers;
@@ -7821,7 +7829,8 @@ function renderGroupUserPicker(boxId, checkboxClass, searchId, excludedIds=[]){
   const q = (document.getElementById(searchId)?.value || "").trim().toLowerCase().replace(/^@/, "");
   const selected = new Set(Array.from(box.querySelectorAll(`.${checkboxClass}:checked`)).map(el => el.value));
   const eligible = (Array.isArray(allUsers) ? allUsers : [])
-    .filter(u => u && u.id && u.id !== currentUser?.id && !excluded.has(u.id) && !isUserBlockedEitherWay(u.id))
+    .filter(u => u && getProfileAuthUid(u) && getProfileAuthUid(u) !== (auth.currentUser?.uid || currentUser?.id)
+      && !excluded.has(getProfileAuthUid(u)) && !isUserBlockedEitherWay(getProfileAuthUid(u)))
     .filter(u => !q || String(u.username || "").toLowerCase().includes(q) || String(u.name || "").toLowerCase().includes(q));
   if(!eligible.length){
     box.innerHTML = `<div style="color:var(--muted);font-size:12.5px;padding:10px;">${allUsers.length ? "No users match this search." : "Users are not available. Check Firestore users read/list permission."}</div>`;
@@ -7829,7 +7838,7 @@ function renderGroupUserPicker(boxId, checkboxClass, searchId, excludedIds=[]){
   }
   box.innerHTML = eligible.map(u => `
     <label class="member-row" style="cursor:pointer;">
-      <input type="checkbox" value="${escapeHTML(u.id)}" class="${checkboxClass}" ${selected.has(u.id) ? "checked" : ""}>
+      <input type="checkbox" value="${escapeHTML(getProfileAuthUid(u))}" class="${checkboxClass}" ${selected.has(getProfileAuthUid(u)) ? "checked" : ""}>
       ${avatarHTML(u)}
       <div class="mi"><div class="mn">${escapeHTML(u.name || "User")}</div><div class="mu">@${escapeHTML(u.username || "user")}</div></div>
     </label>
@@ -7862,16 +7871,9 @@ async function createGroup(){
   if(!name){ showToast("Enter a group name.", "danger"); return; }
   if(createBtn?.disabled) return;
 
+  // Picker values are canonical Firebase Auth UIDs (not profile display IDs).
   const checkedIds = Array.from(document.querySelectorAll("#groupMembers .group-member-cb:checked"))
     .map(cb => String(cb.value || "").trim())
-    // The picker values are Firestore /users document IDs. Resolve them
-    // against the loaded profiles so only real account UIDs are persisted.
-    .map(id => {
-      const profile = (Array.isArray(allUsers) ? allUsers : []).find(u =>
-        String(u?.id || "") === id || String(u?.uid || "") === id || String(u?.authUid || "") === id
-      );
-      return String(profile?.id || profile?.uid || profile?.authUid || id).trim();
-    })
     .filter(id => id && id !== uid);
   const members = Array.from(new Set([uid, ...checkedIds]));
   const file = document.getElementById("groupImage")?.files?.[0] || null;
@@ -8043,7 +8045,7 @@ async function addGroupMembers(gid){
     return;
   }
   const selected = Array.from(document.querySelectorAll(".group-add-member-cb:checked"))
-    .map(el => el.value)
+    .map(el => String(el.value || "").trim())
     .filter(uid => uid && !(g.members || []).includes(uid) && !isUserBlockedEitherWay(uid));
   if(!selected.length){
     showToast("Select at least one person to add.", "warning");
@@ -8051,6 +8053,17 @@ async function addGroupMembers(gid){
   }
   try{
     await updateDoc(doc(db, "groups", gid), { members: arrayUnion(...selected) });
+    // Keep the companion chat participant index in sync as well. Group access
+    // is still authorized from /groups/{gid}; this also supports chat-list
+    // listeners that query chats by participants.
+    try{
+      await setDoc(doc(db, "chats", "group__" + gid), {
+        type: "group", groupId: gid,
+        participants: arrayUnion(...selected)
+      }, { merge: true });
+    }catch(chatIndexErr){
+      console.warn("Group members saved, but chat participant index update failed:", chatIndexErr?.code || chatIndexErr?.message || chatIndexErr);
+    }
     // Update locally for an immediate UI response; the realtime group listener
     // will reconcile this with Firestore for every member.
     g.members = Array.from(new Set([...(g.members || []), ...selected]));
