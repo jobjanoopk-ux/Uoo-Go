@@ -4361,6 +4361,10 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
         Profile
         <span class="nav-badge" id="sidebarNotifBadge" style="display:none">0</span>
       </button>
+      <button class="nav-btn" id="uooStudioNav" onclick="showPage('studio',this)">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 14h3v3H7zM14 7h3v10h-3z"/></svg>
+        Creator Studio
+      </button>
     </div>
     <div class="sidebar-footer">
       <button class="sidebar-logout-btn" onclick="logoutUser()">
@@ -5958,6 +5962,7 @@ async function submitReelComment(){
         await addDoc(collection(db, "notifications"), {
           to: notifyTo, from: currentUser.id,
           type: replyTarget ? "reply" : "comment",
+          replyId: replyTarget?.replyId || null,
           postId: reel.id, postText: truncate(text || "Reel comment", 45),
           read: false, created: serverTimestamp()
         });
@@ -8793,6 +8798,7 @@ async function postQaReply(postId){
       try{
         await addDoc(collection(db, "notifications"), {
           to: notifyTo, from: currentUser.id, type: rTarget ? "reply" : "comment",
+          replyId: rTarget?.replyId || null,
           postId, postText: truncate(text || "Comment", 45), read: false, created: serverTimestamp()
         });
       }catch(e){}
@@ -9457,6 +9463,278 @@ window.__uooGoFns = {
   openReelCommentsSheet, closeReelCommentsSheet, submitReelComment, onReelCommentFile, clearReelCommentMedia, setReelCommentReplyTarget,
   playProfilePostInline, closeProfileInlinePlayer, playPublicProfilePostInline
 };
+
+/* ===== UOO GO DISCOVERY + CREATOR STUDIO ENHANCEMENTS (additive) ===== */
+const uooOriginalRanker = getRankedQaPosts;
+let uooSearchReturnPage = "qa";
+let uooActiveSearchQuery = "";
+const uooInterestKey = "uoo_go_interest_v1";
+function uooReadInterest(){
+  try { return JSON.parse(localStorage.getItem(uooInterestKey) || "{}"); } catch(e){ return {}; }
+}
+function uooTokens(post){
+  const raw = `${post?.title || ""} ${post?.text || ""} ${post?.hashtags || ""}`.toLowerCase();
+  return [...new Set((raw.match(/#[\w]+|[\p{L}\p{N}]{3,}/gu) || []).map(x => x.replace(/^#/,"")))].slice(0,40);
+}
+function uooRecordInterest(post, seconds=0){
+  if(!post) return;
+  const interests = uooReadInterest();
+  const weight = Math.max(1, Math.min(12, 1 + Number(seconds || 0) / 3));
+  uooTokens(post).forEach(t => interests[t] = Math.min(100, (Number(interests[t]) || 0) + weight));
+  try { localStorage.setItem(uooInterestKey, JSON.stringify(interests)); } catch(e){}
+}
+getRankedQaPosts = function(){
+  const base = uooOriginalRanker();
+  if(feedSort === "following" || feedSort === "mine") return base;
+  const interest = uooReadInterest();
+  const following = new Set(currentUser?.following || []);
+  const baseIndex = new Map(base.map((p,i)=>[p.id,i]));
+  return [...base].sort((a,b)=>{
+    const score = p => {
+      const tags = uooTokens(p);
+      const affinity = tags.reduce((n,t)=>n + (Number(interest[t]) || 0),0);
+      const followed = following.has(p.uid) ? 4 : 0;
+      const titleBoost = p.title ? 2 : 0;
+      return affinity + followed + titleBoost;
+    };
+    const delta = score(b)-score(a);
+    return delta || (baseIndex.get(a.id) ?? 999999) - (baseIndex.get(b.id) ?? 999999);
+  });
+};
+
+function uooEnsureExtraPages(){
+  const main = document.querySelector(".main");
+  if(!main) return;
+  if(!document.getElementById("uooSearchPage")){
+    const page = document.createElement("section");
+    page.className = "page uoo-extra-page";
+    page.id = "uooSearchPage";
+    page.innerHTML = `<div class="section-head"><button class="uoo-back-btn" onclick="uooCloseSearch()">← Back</button><div><b>Search results</b><div id="uooSearchHeading" class="uoo-muted"></div></div></div><div id="uooSearchResults" class="uoo-search-grid"></div>`;
+    main.appendChild(page);
+  }
+  if(!document.getElementById("studioPage")){
+    const page = document.createElement("section");
+    page.className = "page uoo-extra-page";
+    page.id = "studioPage";
+    page.innerHTML = `<div class="section-head"><div><div class="section-title">Creator Studio</div><div class="uoo-muted">Your content performance</div></div><button class="add-btn" onclick="uooRefreshStudio()">Refresh</button></div><div class="uoo-studio-wrap"><div class="uoo-studio-grid" id="uooStudioStats"></div><div class="uoo-studio-panel"><h3>Content performance</h3><div id="uooStudioContent"></div></div><div class="uoo-studio-panel uoo-monetization"><h3>Monetization</h3><span class="uoo-coming">Coming Soon</span><p>Creator monetization tools are being prepared.</p></div></div>`;
+    main.appendChild(page);
+  }
+  if(!document.getElementById("uooStudioNav")){
+    const nav = document.querySelector(".sidebar .nav");
+    if(nav){
+      const b = document.createElement("button");
+      b.className = "nav-btn";
+      b.id = "uooStudioNav";
+      b.innerHTML = `<span class="icon">▥</span> Creator Studio`;
+      b.onclick = () => showPage("studio");
+      nav.appendChild(b);
+    }
+  }
+}
+function uooShowOnly(pageId){
+  document.querySelectorAll(".main > .page").forEach(p=>p.classList.remove("active"));
+  document.getElementById(pageId)?.classList.add("active");
+  document.querySelectorAll(".sidebar .nav-btn").forEach(b=>b.classList.toggle("active", b.id==="uooStudioNav" && pageId==="studio"));
+  document.querySelectorAll("#mobileNav button").forEach(b=>b.classList.remove("active"));
+}
+function uooOpenSearch(query){
+  const q = String(query || "").trim();
+  if(!q) return;
+  uooSearchReturnPage = document.querySelector(".main > .page.active")?.id?.replace(/Page$/,"") || "qa";
+  uooActiveSearchQuery = q;
+  const norm = q.toLowerCase();
+  const cleanTag = norm.startsWith("#") ? norm : "";
+  const ranked = getRankedQaPosts();
+  const results = ranked.filter(p=>{
+    const hay = `${p.title || ""} ${p.text || ""} ${p.hashtags || ""}`.toLowerCase();
+    return cleanTag ? uooTokens(p).includes(cleanTag.slice(1)) : hay.includes(norm) || uooTokens(p).some(t=>t.includes(norm.replace(/^#/,"")));
+  });
+  const heading = document.getElementById("uooSearchHeading");
+  const box = document.getElementById("uooSearchResults");
+  if(heading) heading.textContent = `${results.length} matching posts and reels for “${q}”`;
+  if(box){
+    box.innerHTML = results.length ? results.map(p=>{
+      const user = p.uid===currentUser?.id ? currentUser : (getUser(p.uid)||{name:"Uoo Go user"});
+      const media = getSafeUrl(p.image);
+      const video = isVideoPost(p);
+      const cover = media ? (video ? `<video src="${escapeHTML(media)}" muted playsinline preload="metadata"></video><span class="uoo-video-tag">REEL</span>` : `<img src="${escapeHTML(media)}" loading="lazy" alt="">`) : `<div class="uoo-text-cover">${escapeHTML((p.title||p.text||"Post").slice(0,100))}</div>`;
+      return `<article class="uoo-search-card" onclick="uooOpenSearchResult('${escapeHTML(p.id)}',${video})">${cover}<div class="uoo-search-card-info"><b>${escapeHTML(user.name||"User")}</b><span>${escapeHTML((p.title||p.text||"Post").slice(0,100))}</span><small>♥ ${Array.isArray(p.likes)?p.likes.length:0} · ${formatCompactCount(getPostViews(p))} views</small></div></article>`;
+    }).join("") : `<div class="uoo-no-results">No related posts or reels found yet. Try another title or hashtag.</div>`;
+  }
+  uooShowOnly("uooSearchPage");
+}
+function uooOpenSearchResult(postId,isVideo){
+  const list = getRankedQaPosts().filter(p=>{
+    const q=uooActiveSearchQuery.toLowerCase(), h=`${p.title||""} ${p.text||""} ${p.hashtags||""}`.toLowerCase();
+    return q.startsWith("#") ? uooTokens(p).includes(q.slice(1)) : h.includes(q) || uooTokens(p).some(t=>t.includes(q));
+  });
+  const selected = list.findIndex(p=>p.id===postId);
+  if(isVideo){
+    const reels = list.filter(isVideoPost);
+    const idx = Math.max(0,reels.findIndex(p=>p.id===postId));
+    if(reels.length){
+      reelsState.list = reels; reelsState.index = idx; reelsState.commentsOpen=false;
+      document.getElementById("reelsViewerModal")?.classList.add("show");
+      renderCurrentReel();
+    } else openReelsViewer(postId);
+  } else {
+    uooShowOnly("qaPage");
+    openQaPost(postId);
+  }
+}
+function uooCloseSearch(){
+  uooShowOnly(uooSearchReturnPage==="studio" ? "studioPage" : `${uooSearchReturnPage}Page`);
+}
+function uooRefreshStudio(){
+  if(!currentUser){ showToast("Please login first.","danger"); return; }
+  const mine = qaPosts.filter(p=>p.uid===currentUser.id && !deletedPostIds.has(p.id));
+  const videos = mine.filter(isVideoPost);
+  const likes = mine.reduce((n,p)=>n+(Array.isArray(p.likes)?p.likes.length:0),0);
+  const comments = mine.reduce((n,p)=>n+Number(p.commentsCount || (allRepliesCache[p.id]||[]).length || 0),0);
+  const views = mine.reduce((n,p)=>n+getPostViews(p),0);
+  const stats = [
+    ["Posts",mine.length],["Reels",videos.length],["Views",formatCompactCount(views)],
+    ["Likes",formatCompactCount(likes)],["Comments",formatCompactCount(comments)],["Followers",(currentUser.followers||[]).length]
+  ];
+  const grid=document.getElementById("uooStudioStats");
+  if(grid) grid.innerHTML=stats.map(([k,v])=>`<div class="uoo-stat"><span>${k}</span><b>${v}</b></div>`).join("");
+  const content=document.getElementById("uooStudioContent");
+  if(content) content.innerHTML=mine.length ? [...mine].sort((a,b)=>getPostTimestampMs(b)-getPostTimestampMs(a)).slice(0,12).map(p=>`<div class="uoo-content-row"><span>${isVideoPost(p)?"▶ Reel":"▧ Post"} · ${escapeHTML((p.title||p.text||"Untitled").slice(0,70))}</span><b>${formatCompactCount(getPostViews(p))} views</b><small>♥ ${(p.likes||[]).length}</small></div>`).join("") : `<p class="uoo-muted">You have not published any content yet.</p>`;
+}
+function uooFocusComment(postId, replyId){
+  showPage("qa");
+  openQaPost(postId);
+  setTimeout(()=>{
+    if(replyId && typeof startReplyToReply==="function"){
+      const replies=allRepliesCache[postId]||[];
+      const reply=replies.find(r=>r.id===replyId);
+      if(reply) startReplyToReply(postId,replyId,reply.uid,reply.name||"User");
+    } else {
+      const input=document.getElementById("qa-reply-input-"+postId);
+      input?.focus();
+      document.getElementById("qa-comments-"+postId)?.scrollIntoView({behavior:"smooth",block:"center"});
+    }
+  },220);
+}
+const uooOldNotificationRender = renderNotifications;
+renderNotifications = function(){
+  uooOldNotificationRender();
+  document.querySelectorAll("#notificationsBody .notif-item").forEach((el,i)=>{
+    const n=notifications.filter(x=>!isUserBlockedEitherWay(x.from))[i];
+    if(!n) return;
+    const info=el.querySelector(".notif-item-info");
+    if(info && !info.querySelector(".uoo-notif-actions")){
+      const actions=document.createElement("div");
+      actions.className="uoo-notif-actions";
+      actions.innerHTML=`<button type="button" data-profile="1">View profile</button>${n.type==="comment"||n.type==="reply"?'<button type="button" data-comment="1">Reply</button>':""}`;
+      actions.querySelector("[data-profile]")?.addEventListener("click",e=>{e.stopPropagation();closeNotifications();openPublicProfile(n.from);});
+      actions.querySelector("[data-comment]")?.addEventListener("click",e=>{e.stopPropagation();closeNotifications();uooFocusComment(n.postId,n.replyId||null);});
+      info.appendChild(actions);
+    }
+  });
+};
+const uooOldNotificationClick = handleNotificationClick;
+handleNotificationClick = async function(notifId,postId){
+  const n=notifications.find(x=>x.id===notifId);
+  await uooOldNotificationClick(notifId,postId);
+  if(n && (n.type==="comment"||n.type==="reply") && postId) uooFocusComment(postId,n.replyId||null);
+};
+const uooOldShowPage = showPage;
+showPage = function(page,btn){
+  if(page==="studio"){
+    closeChat();
+    uooEnsureExtraPages();
+    uooShowOnly("studioPage");
+    uooRefreshStudio();
+    return;
+  }
+  if(page==="qa" || page==="chats" || page==="stories" || page==="profile"){
+    document.getElementById("uooSearchPage")?.classList.remove("active");
+    document.getElementById("studioPage")?.classList.remove("active");
+  }
+  return uooOldShowPage(page,btn);
+};
+window.uooOpenSearch = uooOpenSearch;
+window.uooCloseSearch = uooCloseSearch;
+window.uooOpenSearchResult = uooOpenSearchResult;
+window.uooRefreshStudio = uooRefreshStudio;
+window.showPage = showPage;
+window.__uooGoFns.showPage = showPage;
+window.__uooGoFns.handleNotificationClick = handleNotificationClick;
+window.__uooGoFns.renderNotifications = renderNotifications;
+window.__uooGoFns.uooOpenSearch = uooOpenSearch;
+searchHashtag = function(tag){ uooOpenSearch("#" + String(tag || "").replace(/^#/,"").trim()); };
+window.__uooGoFns.searchHashtag = searchHashtag;
+const uooOriginalRenderCurrentReel = renderCurrentReel;
+renderCurrentReel = function(){
+  uooOriginalRenderCurrentReel();
+  const v = reelsState.videoEl;
+  const p = reelsState.list[reelsState.index];
+  if(v && p && !v.dataset.uooInterestBound){
+    v.dataset.uooInterestBound = "1";
+    v.dataset.uooLastInterestSecond = "0";
+    v.addEventListener("timeupdate",()=>{
+      const sec=Math.floor(v.currentTime);
+      const last=Number(v.dataset.uooLastInterestSecond||0);
+      if(sec>=3 && sec-last>=3){
+        v.dataset.uooLastInterestSecond=String(sec);
+        uooRecordInterest(p,3);
+      }
+    });
+    v.addEventListener("ended",()=>uooRecordInterest(p,6));
+  }
+};
+
+function uooInstallSearchAndWatchTracking(){
+  uooEnsureExtraPages();
+  const input=document.getElementById("socialSearchInput");
+  if(input && !input.dataset.uooBound){
+    input.dataset.uooBound="1";
+    input.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();uooOpenSearch(input.value);}});
+    input.addEventListener("search",()=>{if(input.value.trim())uooOpenSearch(input.value);});
+  }
+  const stage=document.getElementById("reelsMediaStage");
+  if(stage && !stage.dataset.uooWatchBound){
+    stage.dataset.uooWatchBound="1";
+    stage.addEventListener("timeupdate",()=>{
+      const v=reelsState.videoEl, p=reelsState.list[reelsState.index];
+      if(!v||!p) return;
+      if(!v.dataset.uooLastSecond) v.dataset.uooLastSecond="0";
+      const sec=Math.floor(v.currentTime);
+      if(sec>Number(v.dataset.uooLastSecond)){
+        v.dataset.uooLastSecond=String(sec);
+        if(sec%3===0) uooRecordInterest(p,3);
+      }
+    });
+    stage.addEventListener("ended",()=>uooRecordInterest(reelsState.list[reelsState.index],6));
+  }
+}
+if(document.readyState==="loading") document.addEventListener("DOMContentLoaded",uooInstallSearchAndWatchTracking);
+else uooInstallSearchAndWatchTracking();
+
+const uooFeatureStyle=document.createElement("style");
+uooFeatureStyle.textContent=`
+.uoo-extra-page{flex-direction:column;overflow-y:auto;background:var(--bg);min-height:100%;-webkit-overflow-scrolling:touch}
+.uoo-back-btn{padding:9px 13px;border:1px solid var(--border);border-radius:10px;background:var(--panel2);font-weight:700}
+.uoo-muted{color:var(--muted);font-size:12px;margin-top:4px}
+.uoo-search-grid{padding:16px;display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:13px}
+.uoo-search-card{background:var(--panel);border:1px solid var(--border);border-radius:15px;overflow:hidden;cursor:pointer;min-width:0}
+.uoo-search-card>img,.uoo-search-card>video{width:100%;height:230px;object-fit:cover;display:block;background:#03060a}
+.uoo-search-card-info{padding:10px;display:grid;gap:5px}.uoo-search-card-info span{font-size:12px;color:var(--muted);overflow-wrap:anywhere}.uoo-search-card-info small{color:var(--accent);font-size:11px}
+.uoo-text-cover{height:230px;padding:18px;display:grid;place-items:center;background:var(--panel2);overflow:hidden}
+.uoo-video-tag{position:absolute;margin:-224px 0 0 9px;background:#000b;color:white;padding:4px 7px;border-radius:6px;font-size:10px}
+.uoo-search-card{position:relative}.uoo-no-results{padding:35px;text-align:center;color:var(--muted);grid-column:1/-1}
+.uoo-studio-wrap{padding:18px;max-width:1100px;width:100%;margin:auto}.uoo-studio-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:12px}
+.uoo-stat,.uoo-studio-panel{background:var(--panel);border:1px solid var(--border);border-radius:16px;padding:17px}
+.uoo-stat span{display:block;color:var(--muted);font-size:12px}.uoo-stat b{display:block;font-size:25px;margin-top:8px}
+.uoo-studio-panel{margin-top:16px}.uoo-studio-panel h3{font-size:16px;font-weight:800;margin-bottom:12px}
+.uoo-content-row{display:flex;align-items:center;gap:12px;padding:11px 0;border-top:1px solid var(--border);font-size:12px;flex-wrap:wrap}.uoo-content-row span{flex:1;min-width:180px}.uoo-content-row b{color:var(--accent)}.uoo-content-row small{color:var(--muted)}
+.uoo-coming{display:inline-block;padding:7px 12px;border-radius:99px;background:rgba(255,192,87,.13);color:#ffc057;font-weight:800;font-size:12px}.uoo-monetization p{font-size:12px;color:var(--muted);margin-top:10px}
+.uoo-notif-actions{display:flex;gap:7px;flex-wrap:wrap;margin-top:7px}.uoo-notif-actions button{font-size:11px;font-weight:700;padding:5px 8px;border-radius:7px;background:var(--panel2);color:var(--accent)}
+@media(max-width:640px){.uoo-search-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:10px}.uoo-search-card>img,.uoo-search-card>video,.uoo-text-cover{height:190px}.uoo-studio-wrap{padding:12px}}
+`;
+document.head.appendChild(uooFeatureStyle);
+
 </script>
 </body>
 </html>
