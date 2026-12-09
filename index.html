@@ -3035,6 +3035,9 @@ img.qa-media { cursor: zoom-in; object-fit: cover; }
   display: inline-block;
   max-width: 240px;
 }
+#reelCommentMediaPreview .qa-img-preview { margin: 0; max-width: 100%; }
+#reelCommentMediaPreview .qa-img-preview img,
+#reelCommentMediaPreview .qa-img-preview video { max-height: 120px; width: auto; max-width: 100%; object-fit: contain; }
 .qa-img-preview img, .qa-img-preview video {
   max-width: 100%;
   max-height: 220px;
@@ -4672,9 +4675,9 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
         <button class="close-btn" onclick="closeReelCommentsSheet()" aria-label="Close comments">×</button>
       </div>
       <div class="reel-comments-list" id="reelCommentsList"></div>
-      <div id="reelCommentReplyToBadge" style="display:none;align-items:center;justify-content:space-between;background:rgba(110,242,194,.1);border:1px solid rgba(110,242,194,.25);border-radius:10px;padding:5px 10px;margin:0 12px 6px;font-size:12px;color:var(--accent);"></div>
-      <div id="reelCommentMediaPreview" style="padding:0 12px;"></div>
       <div class="reel-comments-footer">
+        <div id="reelCommentReplyToBadge" style="display:none;align-items:center;justify-content:space-between;background:rgba(110,242,194,.1);border:1px solid rgba(110,242,194,.25);border-radius:10px;padding:5px 10px;margin:0 0 6px;font-size:12px;color:var(--accent);"></div>
+        <div id="reelCommentMediaPreview" style="display:none;padding:0 0 8px;flex:none;"></div>
         <div class="fb-reply-composer" style="margin:0;">
           <textarea id="reelCommentInput" rows="1" placeholder="Comment on this reel..." onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();submitReelComment();}" oninput="autoResizeTextarea(this)"></textarea>
           <button class="attach" onclick="document.getElementById('reelCommentFile').click()" title="Attach photo or video" aria-label="Attach photo or video">
@@ -4919,7 +4922,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
     "openEditMessageModal","closeEditMessageModal","saveEditedMessage",
     "openFollowListModal","closeFollowListModal",
     "openReelsViewer","closeReelsViewer","nextReel","prevReel","toggleReelMute","reelSwipeNav",
-    "openReelCommentsSheet","closeReelCommentsSheet","submitReelComment","onReelCommentFile","clearReelCommentMedia",
+    "openReelCommentsSheet","closeReelCommentsSheet","submitReelComment","onReelCommentFile","clearReelCommentMedia","setReelCommentReplyTarget",
     "playProfilePostInline","closeProfileInlinePlayer","playPublicProfilePostInline"
   ];
   function callWhenReady(name, args){
@@ -5791,11 +5794,13 @@ function onReelCommentFile(input){
       reelsState.attachedMedia = { file: f, url: e.target.result, isVideo: isVid };
       const box = document.getElementById("reelCommentMediaPreview");
       if(box){
-        const safeSrc = getSafeUrl(e.target.result);
+        const localPreviewUrl = String(e.target.result || "");
+        if(!localPreviewUrl.startsWith("data:")) return;
         const mediaEl = isVid
-          ? `<video src="${escapeHTML(safeSrc)}" controls playsinline></video>`
-          : `<img src="${escapeHTML(safeSrc)}" alt="">`;
-        box.innerHTML = `<div class="qa-img-preview">${mediaEl}<button onclick="clearReelCommentMedia()">×</button></div>`;
+          ? `<video src="${escapeHTML(localPreviewUrl)}" controls playsinline preload="metadata"></video>`
+          : `<img src="${escapeHTML(localPreviewUrl)}" alt="">`;
+        box.innerHTML = `<div class="qa-img-preview">${mediaEl}<button type="button" onclick="clearReelCommentMedia()">×</button></div>`;
+        box.style.display = "block";
       }
     };
     reader.readAsDataURL(f);
@@ -5812,7 +5817,7 @@ function onReelCommentFile(input){
 function clearReelCommentMedia(){
   reelsState.attachedMedia = null;
   const box = document.getElementById("reelCommentMediaPreview");
-  if(box) box.innerHTML = "";
+  if(box){ box.innerHTML = ""; box.style.display = "none"; }
 }
 
 function setReelCommentReplyTarget(replyId, userId, username){
@@ -5822,7 +5827,11 @@ function setReelCommentReplyTarget(replyId, userId, username){
     badge.style.display = "flex";
     badge.innerHTML = `<span>Replying to <b>@${escapeHTML(username)}</b></span><button style="background:none;color:var(--accent);font-weight:700;font-size:14px;padding:0 4px;" onclick="reelsState.replyTo=null;document.getElementById('reelCommentReplyToBadge').style.display='none';">×</button>`;
   }
-  document.getElementById("reelCommentInput")?.focus();
+  const input = document.getElementById("reelCommentInput");
+  if(input){
+    input.focus({ preventScroll: true });
+    input.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
 }
 
 function renderReelCommentsDrawer(){
@@ -5842,7 +5851,9 @@ function renderReelCommentsDrawer(){
     return;
   }
 
-  const topLevel = all.filter(r => !r.parentId);
+  const replyTime = (r) => Number(r.createdMs || r.created?.toMillis?.() || r.created?.toDate?.()?.getTime?.() || 0);
+  const newestFirst = (a, b) => replyTime(b) - replyTime(a);
+  const topLevel = all.filter(r => !r.parentId).sort(newestFirst);
   const childrenByParent = {};
   all.forEach(r => {
     if(r.parentId){
@@ -5850,6 +5861,7 @@ function renderReelCommentsDrawer(){
       childrenByParent[r.parentId].push(r);
     }
   });
+  Object.values(childrenByParent).forEach(items => items.sort(newestFirst));
 
   const renderItem = (r, isNested=false) => {
     const mine = r.uid === currentUser?.id;
@@ -5919,7 +5931,7 @@ async function submitReelComment(){
 
   const replyTarget = reelsState.replyTo;
   const replyData = {
-    uid: currentUser.id, text, image: imageUrl, mediaType, likes: [], created: serverTimestamp()
+    uid: currentUser.id, text, image: imageUrl, mediaType, likes: [], created: serverTimestamp(), createdMs: Date.now()
   };
   if(replyTarget){
     replyData.parentId = replyTarget.replyId;
@@ -7421,18 +7433,12 @@ async function deleteMessageForEveryone(msgId){
   const previous = { ...existing };
   // Update the local view immediately; the same Firestore document update
   // then synchronizes the deletion to the other participant in realtime.
-  Object.assign(existing, {
-    deletedForEveryone: true,
-    deletedAt: Date.now(),
-    text: "", mediaUrl: "", fileName: "", replyTo: null, reactions: {}
-  });
+  Object.assign(existing, { deletedForEveryone: true });
   renderMessages();
   renderChats();
   try{
     await updateDoc(doc(db, "chats", cid, "messages", msgId), {
-      deletedForEveryone: true,
-      deletedAt: serverTimestamp(),
-      text: "", mediaUrl: "", fileName: "", replyTo: null, reactions: {}
+      deletedForEveryone: true
     });
     showToast("Message deleted for everyone", "success");
   }catch(e){
@@ -8607,7 +8613,7 @@ function subscribeQaReplies(postId){
   qaReplyUnsubs[postId] = onSnapshot(collection(db, "qa", postId, "replies"), (snap) => {
     const list = [];
     snap.forEach(d => list.push({ id: d.id, ...d.data() }));
-    list.sort((a, b) => (a.created?.toMillis?.() || 0) - (b.created?.toMillis?.() || 0));
+    list.sort((a, b) => Number(b.createdMs || b.created?.toMillis?.() || b.created?.toDate?.()?.getTime?.() || 0) - Number(a.createdMs || a.created?.toMillis?.() || a.created?.toDate?.()?.getTime?.() || 0));
     allRepliesCache[postId] = list;
     if(openComments.has(postId)){
       const feed = document.getElementById("qaFeed");
@@ -8763,7 +8769,7 @@ async function postQaReply(postId){
 
   const rTarget = replyToReply[postId];
   const replyData = {
-    uid: currentUser.id, text, image: imageUrl, mediaType, likes: [], created: serverTimestamp()
+    uid: currentUser.id, text, image: imageUrl, mediaType, likes: [], created: serverTimestamp(), createdMs: Date.now()
   };
   if(rTarget){
     replyData.parentId = rTarget.replyId;
@@ -9448,7 +9454,7 @@ window.__uooGoFns = {
   openEditMessageModal, closeEditMessageModal, saveEditedMessage,
   openFollowListModal, closeFollowListModal,
   openReelsViewer, closeReelsViewer, nextReel, prevReel, toggleReelMute, reelSwipeNav, searchHashtag,
-  openReelCommentsSheet, closeReelCommentsSheet, submitReelComment, onReelCommentFile, clearReelCommentMedia,
+  openReelCommentsSheet, closeReelCommentsSheet, submitReelComment, onReelCommentFile, clearReelCommentMedia, setReelCommentReplyTarget,
   playProfilePostInline, closeProfileInlinePlayer, playPublicProfilePostInline
 };
 </script>
