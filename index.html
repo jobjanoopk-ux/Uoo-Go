@@ -5584,8 +5584,70 @@ function closeLightbox(){
 })();
 
 /* ===== FULLSCREEN REELS VIEWER WITH LIKE & COMMENT DRAWER ===== */
+/* ===== PERSONALIZED, SHUFFLED REELS RECOMMENDATION QUEUE =====
+   The order is mixed per browser session, then kept stable while scrolling.
+   Reels from the same creator are spread out where possible. Freshness,
+   viewer interests, engagement and followed creators influence the ranking. */
+let uooReelOrderCache = [];
+function getRecommendedReels(source){
+  const reels = (Array.isArray(source) ? source : getRankedQaPosts()).filter(p =>
+    isVideoPost(p) && !deletedPostIds.has(p.id) && !isUserBlockedEitherWay(p.uid)
+  );
+  if(!reels.length){ uooReelOrderCache = []; return []; }
+  const byId = new Map(reels.map(p => [p.id, p]));
+  const available = new Set(byId.keys());
+  let ordered = uooReelOrderCache.filter(id => available.has(id));
+  const known = new Set(ordered);
+  const newcomers = reels.filter(p => !known.has(p.id));
+  const interest = (typeof uooReadInterest === "function") ? uooReadInterest() : {};
+  const following = new Set(currentUser?.following || []);
+  const score = p => {
+    const ageHours = Math.max(0, (Date.now() - getPostTimestampMs(p)) / 3600000);
+    const freshness = 18 / (1 + ageHours / 36);
+    const tags = (typeof uooTokens === "function") ? uooTokens(p) : [];
+    const affinity = tags.reduce((sum, tag) => sum + Math.min(8, Number(interest[tag]) || 0), 0);
+    const engagement = Math.log1p((Array.isArray(p.likes) ? p.likes.length : 0) * 2 + Number(p.commentsCount || 0) * 3 + getPostViews(p) * .05);
+    const creatorBoost = following.has(p.uid) ? 3 : 0;
+    return freshness + affinity + engagement + creatorBoost;
+  };
+  // Weighted random order: a small random factor prevents the newest upload
+  // (or the first item in a query) from always occupying the first tile.
+  const pending = newcomers.map(p => ({p, weight: Math.max(.15, score(p) + 2 + Math.random() * 12)}));
+  const freshOrder = [];
+  let lastCreator = "";
+  while(pending.length){
+    let pool = pending;
+    const diverse = pending.filter(x => x.p.uid !== lastCreator);
+    if(diverse.length) pool = diverse;
+    const total = pool.reduce((n,x)=>n+x.weight,0);
+    let pick = Math.random() * total;
+    let chosen = pool[pool.length-1];
+    for(const item of pool){ pick -= item.weight; if(pick <= 0){ chosen = item; break; } }
+    freshOrder.push(chosen.p.id);
+    lastCreator = chosen.p.uid;
+    pending.splice(pending.indexOf(chosen),1);
+  }
+  // Insert new reels at varied positions instead of always pushing them to top.
+  for(const id of freshOrder){
+    const slot = ordered.length ? Math.floor(Math.random() * (ordered.length + 1)) : 0;
+    ordered.splice(slot, 0, id);
+  }
+  // Rebalance creators across the queue without changing the set of reels.
+  const diversified = [];
+  const rest = ordered.map(id => byId.get(id)).filter(Boolean);
+  let previousCreator = null;
+  while(rest.length){
+    let idx = rest.findIndex(p => p.uid !== previousCreator);
+    if(idx < 0) idx = 0;
+    const next = rest.splice(idx,1)[0];
+    diversified.push(next.id);
+    previousCreator = next.uid;
+  }
+  uooReelOrderCache = diversified;
+  return diversified.map(id => byId.get(id)).filter(Boolean);
+}
 function getAllFeedReels(){
-  return getRankedQaPosts().filter(p => isVideoPost(p));
+  return getRecommendedReels(getRankedQaPosts());
 }
 
 function updateReelMuteButtonUI(){
@@ -5643,11 +5705,8 @@ function syncReelQueue(){
 function nextReel(){
   syncReelQueue();
   if(!reelsState.list.length) return;
-  if(reelsState.index >= reelsState.list.length - 1){
-    showToast("You have watched all available reels.");
-    return;
-  }
-  reelsState.index += 1;
+  // Continuous feed: after the last reel, continue from the first one.
+  reelsState.index = (reelsState.index + 1) % reelsState.list.length;
   reelsState.replyTo = null;
   clearReelCommentMedia();
   renderCurrentReel();
@@ -5655,8 +5714,9 @@ function nextReel(){
 }
 
 function prevReel(){
-  if(!reelsState.list.length || reelsState.index <= 0) return;
-  reelsState.index -= 1;
+  if(!reelsState.list.length) return;
+  // Reverse navigation is continuous too; first reel goes back to the last.
+  reelsState.index = (reelsState.index - 1 + reelsState.list.length) % reelsState.list.length;
   reelsState.replyTo = null;
   clearReelCommentMedia();
   renderCurrentReel();
@@ -6357,6 +6417,25 @@ function startRealtimeListeners(){
     const nextGroups = {};
     snap.forEach(d => { nextGroups[d.id] = { id: d.id, ...d.data() }; });
     groups = nextGroups;
+    // Register every group as a first-class chat immediately. This is independent
+    // of the direct-message "chats" collection, so newly added members see it too.
+    const activeGroupChatIds = new Set();
+    Object.keys(groups).forEach(gid => {
+      const cid = "group__" + gid;
+      activeGroupChatIds.add(cid);
+      chatMeta[cid] = { type: "group", groupId: gid };
+      if(!chats[cid]) chats[cid] = [];
+      subscribeChatMessages(cid);
+    });
+    // Stop listening to groups the current account has left or been removed from.
+    for(const [cid, unsub] of allChatListeners.entries()){
+      if(cid.startsWith("group__") && !activeGroupChatIds.has(cid) && cid !== currentChat){
+        try{ unsub(); }catch(e){}
+        allChatListeners.delete(cid);
+        delete chats[cid];
+        delete chatMeta[cid];
+      }
+    }
     startAllChatsListener();
     renderChats();
   }, (err) => console.warn("Groups listener:", err?.code));
@@ -7645,6 +7724,8 @@ async function createGroup(){
     const cid = "group__" + gRef.id;
     groups[gRef.id] = { id: gRef.id, name, image: imageUrl, members, admins: [currentUser.id], creator: currentUser.id };
     chatMeta[cid] = { type: "group", groupId: gRef.id };
+    chats[cid] = chats[cid] || [];
+    subscribeChatMessages(cid);
     closeGroupModal();
     if(file) finishGlobalLoader("Group created");
     showToast("Group created!", "success");
@@ -7713,12 +7794,56 @@ function openGroupInfo(){
     ` : ""}
     <div class="field"><label>Members</label></div>
     <div style="max-height:240px;overflow-y:auto;">${membersHtml}</div>
-    ${isAdmin ? `<button class="modal-submit" style="background:rgba(255,92,122,.18);color:var(--danger);border:1px solid rgba(255,92,122,.35);" onclick="deleteGroup('${escapeHTML(g.id)}')">Delete Group</button>` : ""}
+    ${isAdmin ? `
+      <div class="field" style="margin-top:14px;"><label>Add people to this group</label></div>
+      <div style="max-height:180px;overflow-y:auto;border:1px solid var(--border);border-radius:12px;padding:6px;">
+        ${allUsers.filter(u => !(g.members || []).includes(u.id) && !isUserBlockedEitherWay(u.id)).map(u => `
+          <label class="member-row" style="cursor:pointer;">
+            <input type="checkbox" class="group-add-member-cb" value="${escapeHTML(u.id)}">
+            ${avatarHTML(u)}
+            <div class="mi"><div class="mn">${escapeHTML(u.name || "User")}</div><div class="mu">@${escapeHTML(u.username || "user")}</div></div>
+          </label>
+        `).join("") || `<div style="color:var(--muted);font-size:12.5px;padding:8px;">No more users available to add.</div>`}
+      </div>
+      <button class="modal-submit" onclick="addGroupMembers('${escapeHTML(g.id)}')">Add Selected Members</button>
+      <button class="modal-submit" style="background:rgba(255,92,122,.18);color:var(--danger);border:1px solid rgba(255,92,122,.35);" onclick="deleteGroup('${escapeHTML(g.id)}')">Delete Group</button>
+    ` : ""}
   `;
   document.getElementById("groupInfoModal")?.classList.add("show");
 }
 function closeGroupInfo(){ document.getElementById("groupInfoModal")?.classList.remove("show"); }
 function editGroup(){ openGroupInfo(); }
+
+async function addGroupMembers(gid){
+  if(!currentUser || !gid) return;
+  const g = groups[gid];
+  if(!g || !(g.admins || []).includes(currentUser.id)){
+    showToast("Only group admins can add members.", "danger");
+    return;
+  }
+  const selected = Array.from(document.querySelectorAll(".group-add-member-cb:checked"))
+    .map(el => el.value)
+    .filter(uid => uid && !(g.members || []).includes(uid) && !isUserBlockedEitherWay(uid));
+  if(!selected.length){
+    showToast("Select at least one person to add.", "warning");
+    return;
+  }
+  try{
+    await updateDoc(doc(db, "groups", gid), { members: arrayUnion(...selected) });
+    // Update locally for an immediate UI response; the realtime group listener
+    // will reconcile this with Firestore for every member.
+    g.members = Array.from(new Set([...(g.members || []), ...selected]));
+    const cid = "group__" + gid;
+    chatMeta[cid] = { type: "group", groupId: gid };
+    subscribeChatMessages(cid);
+    renderChats();
+    openGroupInfo();
+    showToast(`${selected.length} member${selected.length === 1 ? "" : "s"} added to group.`, "success");
+  }catch(err){
+    console.error("Add group members failed:", err);
+    showToast(`Could not add members: ${err?.code || err?.message || "Check Firestore Rules"}`, "danger");
+  }
+}
 
 async function saveGroupEdit(gid){
   const nextName = (document.getElementById("editGroupNameInput")?.value || "").trim();
@@ -8205,7 +8330,7 @@ function renderQa(){
   const feedScrollTop = feed.scrollTop;
   const pageScrollTop = document.getElementById("qaPage")?.scrollTop || 0;
   const ranked = getRankedQaPosts();
-  const reels = ranked.filter(p => isVideoPost(p));
+  const reels = getRecommendedReels(ranked.filter(p => isVideoPost(p)));
   const nonReelPosts = ranked.filter(p => !isVideoPost(p));
 
   if(!ranked.length){
