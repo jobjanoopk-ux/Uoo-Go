@@ -5327,7 +5327,13 @@ function getUser(id){
 // Group membership and Firestore Security Rules must always use Firebase Auth UIDs,
 // never a username, email, or unrelated profile document key.
 function getProfileAuthUid(profile){
-  return String(profile?.authUid || profile?.uid || profile?.id || "").trim();
+  // User profile documents are keyed by Firebase Auth UID in this app.
+  // Prefer the document ID over optional legacy profile fields, which may
+  // contain an old/non-auth identifier and would make group membership miss.
+  return String(profile?.id || profile?.authUid || profile?.uid || "").trim();
+}
+function getSignedInAuthUid(){
+  return String(auth.currentUser?.uid || currentUser?.authUid || currentUser?.id || "").trim();
 }
 
 function getInitial(u){
@@ -6427,7 +6433,7 @@ function startRealtimeListeners(){
         if(!Array.isArray(currentUser.followers)) currentUser.followers = [];
       } else {
         const profileData = d.data() || {};
-        nextUsers.push({ ...profileData, id: d.id, authUid: String(profileData.authUid || profileData.uid || d.id) });
+        nextUsers.push({ ...profileData, id: d.id, authUid: String(d.id) });
       }
     });
     allUsers = nextUsers;
@@ -6498,6 +6504,24 @@ function startRealtimeListeners(){
       collection(db, "groups"),
       where("members", "array-contains", groupsUid)
     );
+    // One-shot server refresh complements the realtime listener. This helps
+    // accounts that opened the app while the local Firestore cache was stale.
+    getDocs(myGroupsQuery).then(serverSnap => {
+      if(!currentUser || auth.currentUser?.uid !== groupsUid) return;
+      let changed = false;
+      serverSnap.forEach(d => {
+        const data = d.data() || {};
+        if(Array.isArray(data.members) && data.members.includes(groupsUid)){
+          groups[d.id] = { ...data, id:d.id };
+          chatMeta["group__" + d.id] = { type:"group", groupId:d.id };
+          if(!Array.isArray(chats["group__" + d.id])) chats["group__" + d.id] = [];
+          subscribeChatMessages("group__" + d.id);
+          changed = true;
+        }
+      });
+      if(changed){ saveGroupsCache(groupsUid, groups); renderChats(); }
+    }).catch(err => console.warn("Initial groups refresh failed:", err?.code || err?.message || err));
+
     unsubMyGroups = onSnapshot(myGroupsQuery, (snap) => {
       if(!currentUser || auth.currentUser?.uid !== groupsUid) return;
       const nextGroups = {};
@@ -6734,6 +6758,10 @@ function startAllChatsListener(){
   } catch (storageErr) { console.warn("Accepted chat cache unavailable", storageErr); }
 
   if(unsubAllChats){ try{ unsubAllChats(); }catch(e){} }
+  // Group rooms are also indexed in /chats by their participant UIDs. Keep a
+  // fallback lookup here so a member's chat list can recover the group even
+  // when the separate /groups query snapshot is delayed.
+  const groupLookupsInFlight = new Set();
   unsubAllChats = onSnapshot(
     query(collection(db, "chats"), where("participants", "array-contains", signedInUid)),
     (snap) => {
@@ -6742,6 +6770,38 @@ function startAllChatsListener(){
 
       snap.forEach(chatDoc => {
         const cid = chatDoc.id;
+        const chatData = chatDoc.data() || {};
+
+        // Group chat IDs are group__{groupId}, not the two-UID DM format.
+        // Resolve the authoritative group document and add it to this member's
+        // local chat list when the participant index includes their Auth UID.
+        if(cid.startsWith("group__")){
+          const gid = String(chatData.groupId || cid.slice("group__".length));
+          if(!gid || groupLookupsInFlight.has(gid)) return;
+          if(groups[gid] && Array.isArray(groups[gid].members) && groups[gid].members.includes(signedInUid)){
+            chatMeta[cid] = { type:"group", groupId:gid };
+            if(!Array.isArray(chats[cid])) chats[cid] = [];
+            subscribeChatMessages(cid);
+            renderChats();
+            return;
+          }
+          groupLookupsInFlight.add(gid);
+          getDoc(doc(db, "groups", gid)).then(groupSnap => {
+            if(!currentUser || auth.currentUser?.uid !== signedInUid || !groupSnap.exists()) return;
+            const groupData = groupSnap.data() || {};
+            if(!Array.isArray(groupData.members) || !groupData.members.includes(signedInUid)) return;
+            groups[gid] = { ...groupData, id:gid };
+            chatMeta[cid] = { type:"group", groupId:gid };
+            if(!Array.isArray(chats[cid])) chats[cid] = [];
+            saveGroupsCache(signedInUid, groups);
+            subscribeChatMessages(cid);
+            renderChats();
+          }).catch(err => {
+            console.warn("Group chat fallback lookup failed:", gid, err?.code || err?.message || err);
+          }).finally(() => groupLookupsInFlight.delete(gid));
+          return;
+        }
+
         const parts = cid.split("__");
         if(parts.length !== 2 || !parts.includes(signedInUid)) return;
         stillDm.add(cid);
@@ -7992,15 +8052,16 @@ function openGroupInfo(){
   if(meta?.type !== "group") return;
   const g = groups[meta.groupId];
   if(!g) return;
-  const isAdmin = Array.isArray(g.admins) && g.admins.includes(currentUser?.id);
+  const viewerUid = getSignedInAuthUid();
+  const isAdmin = Array.isArray(g.admins) && g.admins.includes(viewerUid);
   const body = document.getElementById("groupInfoBody");
   if(!body) return;
 
   const membersHtml = (g.members || []).map(uid => {
-    const u = uid === currentUser?.id ? currentUser : (getUser(uid) || { name: "User", username: "user" });
+    const u = uid === getSignedInAuthUid() ? currentUser : (getUser(uid) || { name: "User", username: "user" });
     const uIsAdmin = Array.isArray(g.admins) && g.admins.includes(uid);
     let adminBtns = "";
-    if(isAdmin && uid !== currentUser?.id){
+    if(isAdmin && uid !== viewerUid){
       adminBtns = uIsAdmin
         ? `<button style="font-size:11px;padding:4px 8px;border-radius:7px;background:var(--panel2);color:var(--muted);" onclick="removeAdmin('${escapeHTML(g.id)}','${escapeHTML(uid)}')">Demote</button>`
         : `<button style="font-size:11px;padding:4px 8px;border-radius:7px;background:rgba(110,242,194,.14);color:var(--accent);" onclick="makeAdmin('${escapeHTML(g.id)}','${escapeHTML(uid)}')">Make Admin</button>`;
@@ -8040,7 +8101,8 @@ function editGroup(){ openGroupInfo(); }
 async function addGroupMembers(gid){
   if(!currentUser || !gid) return;
   const g = groups[gid];
-  if(!g || !((g.admins || []).includes(currentUser.id) || g.creator === currentUser.id)){
+  const viewerUid = getSignedInAuthUid();
+  if(!g || !((g.admins || []).includes(viewerUid) || g.creator === viewerUid)){
     showToast("Only group admins can add members.", "danger");
     return;
   }
