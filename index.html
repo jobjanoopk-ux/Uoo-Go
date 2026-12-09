@@ -6500,6 +6500,18 @@ async function persistChatMessage(cid, payload){
 
 function startAllChatsListener(){
   if(!currentUser) return;
+  // Rehydrate accepted DM identities so the conversation name is not lost on reload.
+  // The live chats/messages still come from Firestore; this cache only restores the list identity.
+  try {
+    const saved = JSON.parse(localStorage.getItem(`uooAcceptedChats:${currentUser.id}`) || "[]");
+    saved.forEach(uid => {
+      if(typeof uid === "string" && uid && uid !== currentUser.id) {
+        const cid = dmChatId(currentUser.id, uid);
+        chatMeta[cid] = { type: "dm", otherId: uid };
+        if(!chats[cid]) chats[cid] = [];
+      }
+    });
+  } catch (storageErr) { console.warn("Accepted chat cache unavailable", storageErr); }
   if(unsubAllChats){ try{ unsubAllChats(); }catch(e){} }
   unsubAllChats = onSnapshot(query(collection(db, "chats"), where("participants", "array-contains", currentUser.id)), (snap) => {
     if(!currentUser) return;
@@ -6738,6 +6750,7 @@ function renderChats(filterQ=""){
 
   const ids = new Set();
   Object.keys(chats).forEach(cid => { if(!deletedChats.has(cid)) ids.add(cid); });
+  Object.keys(chatMeta).forEach(cid => { if(!deletedChats.has(cid)) ids.add(cid); });
   Object.keys(groups).forEach(gid => { const cid = "group__" + gid; if(!deletedChats.has(cid)) ids.add(cid); });
 
   let totalUnread = 0;
@@ -6810,6 +6823,16 @@ async function openChat(cid){
     return;
   }
   currentChat = cid;
+  if(chatMeta[cid]?.type === "dm" && chatMeta[cid]?.otherId){
+    try {
+      const key = `uooAcceptedChats:${currentUser.id}`;
+      const saved = JSON.parse(localStorage.getItem(key) || "[]");
+      if(!saved.includes(chatMeta[cid].otherId)){
+        saved.push(chatMeta[cid].otherId);
+        localStorage.setItem(key, JSON.stringify(saved));
+      }
+    } catch(e) {}
+  }
   subscribeChatMessages(cid);
   replyTo = null;
   document.getElementById("replyPreview")?.classList.remove("show");
@@ -8684,11 +8707,27 @@ function qaReplyAttach(input, postId){
   if(!f) return;
   const mime = String(f.type || "").toLowerCase();
   const isVid = mime.startsWith("video/");
+  const previewHost = document.getElementById(`comments-${postId}`);
+  if(previewHost){
+    let loading = previewHost.querySelector(".qa-attachment-loading");
+    if(!loading){
+      loading = document.createElement("div");
+      loading.className = "qa-attachment-loading";
+      loading.style.cssText = "margin:8px 0;padding:9px 12px;border:1px solid var(--border);border-radius:10px;color:var(--accent);font-size:12px;background:var(--panel2)";
+      previewHost.insertBefore(loading, previewHost.querySelector(".fb-reply-composer"));
+    }
+    loading.textContent = "Loading selected media…";
+  }
   const finish = () => {
     const reader = new FileReader();
     reader.onload = (e) => {
       qaReplyAttachments[postId] = { file: f, url: e.target.result, isVideo: isVid };
+      document.querySelector(`#comments-${CSS.escape(postId)} .qa-attachment-loading`)?.remove();
       renderQa();
+    };
+    reader.onerror = () => {
+      document.querySelector(`#comments-${CSS.escape(postId)} .qa-attachment-loading`)?.remove();
+      showToast("Could not load the selected media.", "danger");
     };
     reader.readAsDataURL(f);
     input.value = "";
@@ -9004,6 +9043,13 @@ async function acceptMessageRequest(reqId, fromUid){
       const cid = dmChatId(currentUser.id, fromUid);
       await ensureDmChatDoc(fromUid);
       chatMeta[cid] = { type: "dm", otherId: fromUid };
+      // Keep accepted conversations discoverable after a browser restart.
+      try {
+        const key = `uooAcceptedChats:${currentUser.id}`;
+        const saved = JSON.parse(localStorage.getItem(key) || "[]");
+        if (!saved.includes(fromUid)) saved.push(fromUid);
+        localStorage.setItem(key, JSON.stringify(saved));
+      } catch (storageErr) { console.warn("Accepted chat cache unavailable", storageErr); }
     }
 
     closeMessageRequests();
